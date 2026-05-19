@@ -3,6 +3,8 @@ package main
 import (
 	"log/slog"
 	"os"
+
+	"github.com/company/llm-gateway/internal/pkg/config"
 )
 
 func main() {
@@ -14,5 +16,10 @@ func main() {
 }
 
 func run() error {
+	cfg, err := config.Load("config.yaml")
+	if err != nil {
+		return err
+	}
+	slog.Info("config loaded", "gateway_port", cfg.Gateway.Port)
 	return nil
 }

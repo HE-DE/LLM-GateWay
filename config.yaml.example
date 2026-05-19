@@ -1,0 +1,26 @@
+gateway:
+  port: 10080
+control:
+  port: 10086
+  jwt_secret: "change-me-in-production"
+worker:
+  aggregator_interval_sec: 300
+  reconciliation_interval_sec: 600
+database:
+  host: localhost
+  port: 5432
+  user: llm_gateway
+  password: dev-password
+  dbname: llm_gateway
+  sslmode: disable
+redis:
+  addr: localhost:6379
+  password: ""
+  db: 0
+deepseek:
+  base_url: "https://api.deepseek.com"
+  api_key: ""
+  timeout_sec: 60
+log:
+  level: debug
+  format: text
