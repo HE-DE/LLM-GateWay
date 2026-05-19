@@ -1,8 +1,19 @@
 package main
 
 import (
+	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/company/llm-gateway/internal/pkg/config"
+	"github.com/company/llm-gateway/internal/pkg/log"
 )
 
 func main() {
@@ -14,5 +25,38 @@ func main() {
 }
 
 func run() error {
-	return nil
+	cfg, err := config.Load("config.yaml")
+	if err != nil {
+		return err
+	}
+	log.Init(cfg.Log.Level, cfg.Log.Format)
+
+	db, err := sql.Open("pgx", cfg.Database.DSN())
+	if err != nil {
+		return fmt.Errorf("connect database: %w", err)
+	}
+	defer db.Close()
+
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     cfg.Redis.Addr,
+		Password: cfg.Redis.Password,
+		DB:       cfg.Redis.DB,
+	})
+	defer rdb.Close()
+
+	slog.Info("worker started, waiting for tasks...")
+	_ = db
+	_ = rdb
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case <-quit:
+		slog.Info("shutting down worker")
+		return nil
+	case <-time.After(5 * time.Second):
+		slog.Info("worker initial tick complete")
+		return nil
+	}
 }

@@ -1,8 +1,21 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/company/llm-gateway/internal/pkg/config"
+	"github.com/company/llm-gateway/internal/pkg/log"
 )
 
 func main() {
@@ -14,5 +27,45 @@ func main() {
 }
 
 func run() error {
-	return nil
+	cfg, err := config.Load("config.yaml")
+	if err != nil {
+		return err
+	}
+	log.Init(cfg.Log.Level, cfg.Log.Format)
+
+	db, err := sql.Open("pgx", cfg.Database.DSN())
+	if err != nil {
+		return fmt.Errorf("connect database: %w", err)
+	}
+	defer db.Close()
+
+	router := gin.New()
+	router.Use(gin.Recovery())
+
+	router.Static("/", "web/dist")
+	router.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	srv := &http.Server{
+		Addr:    fmt.Sprintf(":%d", cfg.Control.Port),
+		Handler: router,
+	}
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		slog.Info("control listening", "port", cfg.Control.Port)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("listen error", "error", err)
+		}
+	}()
+
+	<-quit
+	slog.Info("shutting down control")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(ctx)
 }
