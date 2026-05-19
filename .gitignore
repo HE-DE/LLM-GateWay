@@ -1,0 +1,8 @@
+.claude/
+.codex
+.codex/
+.superpowers/
+
+dist/
+node_modules/
+build/
