@@ -1,0 +1,65 @@
+version: "3.8"
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: llm_gateway
+      POSTGRES_PASSWORD: dev-password
+      POSTGRES_DB: llm_gateway
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U llm_gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build: .
+    entrypoint: /usr/local/bin/gateway
+    ports:
+      - "10080:10080"
+    volumes:
+      - ./config.yaml:/config.yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  control:
+    build: .
+    entrypoint: /usr/local/bin/control
+    ports:
+      - "10086:10086"
+    volumes:
+      - ./config.yaml:/config.yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    entrypoint: /usr/local/bin/worker
+    volumes:
+      - ./config.yaml:/config.yaml
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
