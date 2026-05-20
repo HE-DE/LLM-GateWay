@@ -15,11 +15,23 @@ async function request(path: string, options: RequestInit = {}) {
     localStorage.removeItem("username");
     window.location.href = "/login";
   }
-  return res;
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Request failed: ${res.status}`);
+  }
+  if (res.status === 204) {
+    return null;
+  }
+  return res.json();
 }
 
 export const api = {
   get: (path: string) => request(path),
+  put: (path: string, body: unknown) =>
+    request(path, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   post: (path: string, body: unknown) =>
     request(path, {
       method: "POST",

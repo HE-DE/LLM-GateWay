@@ -51,12 +51,16 @@ func run() error {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
-	select {
-	case <-quit:
-		slog.Info("shutting down worker")
-		return nil
-	case <-time.After(5 * time.Second):
-		slog.Info("worker initial tick complete")
-		return nil
+	ticker := time.NewTicker(time.Duration(cfg.Worker.AggregatorInterval) * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-quit:
+			slog.Info("shutting down worker")
+			return nil
+		case <-ticker.C:
+			slog.Info("worker heartbeat")
+		}
 	}
 }

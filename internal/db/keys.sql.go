@@ -106,6 +106,27 @@ func (q *Queries) GetKeyByHash(ctx context.Context, keyHash string) (VirtualKey,
 	return i, err
 }
 
+const getKeyByID = `-- name: GetKeyByID :one
+SELECT id, user_id, key_hash, key_prefix, name, status, expires_at, created_at, updated_at FROM virtual_keys WHERE id = $1
+`
+
+func (q *Queries) GetKeyByID(ctx context.Context, id pgtype.UUID) (VirtualKey, error) {
+	row := q.db.QueryRow(ctx, getKeyByID, id)
+	var i VirtualKey
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.KeyHash,
+		&i.KeyPrefix,
+		&i.Name,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getKeyPermission = `-- name: GetKeyPermission :one
 SELECT id, key_id, rpm_limit, tpm_limit, max_concurrent, max_output_tokens, allow_streaming, created_at, updated_at FROM key_permissions WHERE key_id = $1
 `
@@ -125,6 +146,90 @@ func (q *Queries) GetKeyPermission(ctx context.Context, keyID pgtype.UUID) (KeyP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listKeys = `-- name: ListKeys :many
+SELECT id, user_id, key_hash, key_prefix, name, status, expires_at, created_at, updated_at FROM virtual_keys
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListKeysParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+func (q *Queries) ListKeys(ctx context.Context, arg ListKeysParams) ([]VirtualKey, error) {
+	rows, err := q.db.Query(ctx, listKeys, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VirtualKey
+	for rows.Next() {
+		var i VirtualKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.KeyHash,
+			&i.KeyPrefix,
+			&i.Name,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeysByUser = `-- name: ListKeysByUser :many
+SELECT id, user_id, key_hash, key_prefix, name, status, expires_at, created_at, updated_at FROM virtual_keys
+WHERE user_id = $1
+ORDER BY created_at DESC
+LIMIT $2 OFFSET $3
+`
+
+type ListKeysByUserParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	Limit  int32       `json:"limit"`
+	Offset int32       `json:"offset"`
+}
+
+func (q *Queries) ListKeysByUser(ctx context.Context, arg ListKeysByUserParams) ([]VirtualKey, error) {
+	rows, err := q.db.Query(ctx, listKeysByUser, arg.UserID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VirtualKey
+	for rows.Next() {
+		var i VirtualKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.KeyHash,
+			&i.KeyPrefix,
+			&i.Name,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateKeyStatus = `-- name: UpdateKeyStatus :exec

@@ -24,3 +24,7 @@ deepseek:
 log:
   level: debug
   format: text
+bootstrap:
+  admin_username: ""
+  admin_password: ""
+  admin_email: ""

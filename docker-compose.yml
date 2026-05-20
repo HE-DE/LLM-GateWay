@@ -1,4 +1,3 @@
-version: "3.8"
 services:
   postgres:
     image: postgres:16-alpine
@@ -6,8 +5,6 @@ services:
       POSTGRES_USER: llm_gateway
       POSTGRES_PASSWORD: dev-password
       POSTGRES_DB: llm_gateway
-    ports:
-      - "5432:5432"
     volumes:
       - ./db:/var/lib/postgresql/data
     healthcheck:
@@ -17,10 +14,8 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     command: redis-server --appendonly yes
-    ports:
-      - "6379:6379"
     volumes:
       - ./redis-data:/data
     healthcheck:
@@ -29,16 +24,36 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build: .
+    entrypoint: /usr/local/bin/migrate
+    environment:
+      LLM_GATEWAY_DATABASE_HOST: postgres
+      LLM_GATEWAY_DATABASE_PORT: "5432"
+      LLM_GATEWAY_DATABASE_USER: llm_gateway
+      LLM_GATEWAY_DATABASE_PASSWORD: dev-password
+      LLM_GATEWAY_DATABASE_DBNAME: llm_gateway
+      LLM_GATEWAY_DATABASE_SSLMODE: disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   gateway:
     build: .
     entrypoint: /usr/local/bin/gateway
     ports:
       - "10080:10080"
-    volumes:
-      - ./config.yaml:/config.yaml
+    environment:
+      LLM_GATEWAY_DATABASE_HOST: postgres
+      LLM_GATEWAY_DATABASE_PORT: "5432"
+      LLM_GATEWAY_DATABASE_USER: llm_gateway
+      LLM_GATEWAY_DATABASE_PASSWORD: dev-password
+      LLM_GATEWAY_DATABASE_DBNAME: llm_gateway
+      LLM_GATEWAY_DATABASE_SSLMODE: disable
+      LLM_GATEWAY_REDIS_ADDR: redis:6379
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -47,19 +62,37 @@ services:
     entrypoint: /usr/local/bin/control
     ports:
       - "10086:10086"
-    volumes:
-      - ./config.yaml:/config.yaml
+    environment:
+      LLM_GATEWAY_DATABASE_HOST: postgres
+      LLM_GATEWAY_DATABASE_PORT: "5432"
+      LLM_GATEWAY_DATABASE_USER: llm_gateway
+      LLM_GATEWAY_DATABASE_PASSWORD: dev-password
+      LLM_GATEWAY_DATABASE_DBNAME: llm_gateway
+      LLM_GATEWAY_DATABASE_SSLMODE: disable
+      LLM_GATEWAY_REDIS_ADDR: redis:6379
+      LLM_GATEWAY_CONTROL_JWT_SECRET: dev-jwt-secret
+      LLM_GATEWAY_BOOTSTRAP_ADMIN_USERNAME: admin
+      LLM_GATEWAY_BOOTSTRAP_ADMIN_PASSWORD: dev-admin-password
+      LLM_GATEWAY_BOOTSTRAP_ADMIN_EMAIL: admin@example.com
     depends_on:
-      postgres:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
 
   worker:
     build: .
     entrypoint: /usr/local/bin/worker
-    volumes:
-      - ./config.yaml:/config.yaml
+    environment:
+      LLM_GATEWAY_DATABASE_HOST: postgres
+      LLM_GATEWAY_DATABASE_PORT: "5432"
+      LLM_GATEWAY_DATABASE_USER: llm_gateway
+      LLM_GATEWAY_DATABASE_PASSWORD: dev-password
+      LLM_GATEWAY_DATABASE_DBNAME: llm_gateway
+      LLM_GATEWAY_DATABASE_SSLMODE: disable
+      LLM_GATEWAY_REDIS_ADDR: redis:6379
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy

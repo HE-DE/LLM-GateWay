@@ -1,19 +1,23 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/spf13/viper"
 )
 
 type Config struct {
-	Gateway  GatewayConfig  `mapstructure:"gateway"`
-	Control  ControlConfig  `mapstructure:"control"`
-	Worker   WorkerConfig   `mapstructure:"worker"`
-	Database DatabaseConfig `mapstructure:"database"`
-	Redis    RedisConfig    `mapstructure:"redis"`
-	DeepSeek DeepSeekConfig `mapstructure:"deepseek"`
-	Log      LogConfig      `mapstructure:"log"`
+	Gateway   GatewayConfig   `mapstructure:"gateway"`
+	Control   ControlConfig   `mapstructure:"control"`
+	Worker    WorkerConfig    `mapstructure:"worker"`
+	Database  DatabaseConfig  `mapstructure:"database"`
+	Redis     RedisConfig     `mapstructure:"redis"`
+	DeepSeek  DeepSeekConfig  `mapstructure:"deepseek"`
+	Log       LogConfig       `mapstructure:"log"`
+	Bootstrap BootstrapConfig `mapstructure:"bootstrap"`
 }
 
 type GatewayConfig struct {
@@ -61,10 +65,17 @@ type LogConfig struct {
 	Format string `mapstructure:"format"`
 }
 
+type BootstrapConfig struct {
+	AdminUsername string `mapstructure:"admin_username"`
+	AdminPassword string `mapstructure:"admin_password"`
+	AdminEmail    string `mapstructure:"admin_email"`
+}
+
 func Load(path string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(path)
 	v.SetEnvPrefix("LLM_GATEWAY")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 
 	v.SetDefault("gateway.port", 10080)
@@ -80,8 +91,37 @@ func Load(path string) (*Config, error) {
 	v.SetDefault("log.level", "info")
 	v.SetDefault("log.format", "json")
 
+	for _, key := range []string{
+		"gateway.port",
+		"control.port",
+		"control.jwt_secret",
+		"worker.aggregator_interval_sec",
+		"worker.reconciliation_interval_sec",
+		"database.host",
+		"database.port",
+		"database.user",
+		"database.password",
+		"database.dbname",
+		"database.sslmode",
+		"redis.addr",
+		"redis.password",
+		"redis.db",
+		"deepseek.base_url",
+		"deepseek.api_key",
+		"deepseek.timeout_sec",
+		"log.level",
+		"log.format",
+		"bootstrap.admin_username",
+		"bootstrap.admin_password",
+		"bootstrap.admin_email",
+	} {
+		if err := v.BindEnv(key); err != nil {
+			return nil, fmt.Errorf("bind env %s: %w", key, err)
+		}
+	}
+
 	if err := v.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+		if _, ok := err.(viper.ConfigFileNotFoundError); !ok && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("read config: %w", err)
 		}
 	}

@@ -7,16 +7,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/company/llm-gateway/internal/control/auth"
+	"github.com/company/llm-gateway/internal/control/bootstrap"
 	"github.com/company/llm-gateway/internal/control/handler"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
+	"github.com/company/llm-gateway/internal/pkg/server"
 	"github.com/company/llm-gateway/internal/repo"
 )
 
@@ -41,19 +46,31 @@ func run() error {
 	}
 	defer pool.Close()
 
+	rdb := redis.NewClient(&redis.Options{
+		Addr:     cfg.Redis.Addr,
+		Password: cfg.Redis.Password,
+		DB:       cfg.Redis.DB,
+	})
+	defer rdb.Close()
+
 	jwtMgr := auth.NewJWTManager(cfg.Control.JWTSecret, 24*time.Hour)
 
 	queryWrapper := repo.New(pool)
-	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr)
+	if err := bootstrap.EnsureAdmin(context.Background(), queryWrapper, cfg.Bootstrap); err != nil {
+		return err
+	}
+
+	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr, handler.NewRedisLoginLimiter(rdb, 5, 15*time.Minute))
 	userHandler := handler.NewUserHandler(queryWrapper)
+	roleHandler := handler.NewRoleHandler(queryWrapper)
+	keyHandler := handler.NewKeyHandler(queryWrapper)
+	auditHandler := handler.NewAuditHandler(queryWrapper)
 
 	router := gin.New()
 	router.Use(gin.Recovery())
 
-	router.Static("/", "web/dist")
-	router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
+	router.GET("/health", server.HealthHandler())
+	router.GET("/ready", server.ReadyHandler(pool, rdb))
 
 	router.POST("/api/admin/login", authHandler.Login)
 
@@ -62,7 +79,29 @@ func run() error {
 	{
 		admin.POST("/users", auth.RequireRoles("super_admin", "admin"), userHandler.Create)
 		admin.GET("/users", auth.RequireRoles("super_admin", "admin"), userHandler.List)
+		admin.GET("/users/:id", auth.RequireRoles("super_admin", "admin"), userHandler.Get)
+		admin.PUT("/users/:id", auth.RequireRoles("super_admin", "admin"), userHandler.Update)
+		admin.DELETE("/users/:id", auth.RequireRoles("super_admin", "admin"), userHandler.Delete)
+		admin.PUT("/users/:id/roles", auth.RequireRoles("super_admin"), roleHandler.ReplaceUserRoles)
+		admin.GET("/roles", auth.RequireRoles("super_admin", "admin"), roleHandler.List)
+		admin.POST("/keys", auth.RequireRoles("super_admin", "admin"), keyHandler.Create)
+		admin.GET("/keys", auth.RequireRoles("super_admin", "admin"), keyHandler.List)
+		admin.POST("/keys/:id/disable", auth.RequireRoles("super_admin", "admin"), keyHandler.Disable)
+		admin.POST("/keys/:id/revoke", auth.RequireRoles("super_admin", "admin"), keyHandler.Revoke)
+		admin.GET("/audit", auth.RequireRoles("super_admin", "admin"), auditHandler.List)
 	}
+
+	router.Static("/assets", filepath.Join("web", "dist", "assets"))
+	router.GET("/", func(c *gin.Context) {
+		c.File(filepath.Join("web", "dist", "index.html"))
+	})
+	router.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			return
+		}
+		c.File(filepath.Join("web", "dist", "index.html"))
+	})
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Control.Port),

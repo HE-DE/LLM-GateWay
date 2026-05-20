@@ -1,22 +1,22 @@
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+CREATE TABLE departments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(128) NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     username VARCHAR(64) NOT NULL UNIQUE,
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     display_name VARCHAR(128) NOT NULL DEFAULT '',
-    department_id UUID,
+    department_id UUID REFERENCES departments(id),
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at TIMESTAMPTZ
-);
-
-CREATE TABLE departments (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name VARCHAR(128) NOT NULL UNIQUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE projects (
@@ -125,7 +125,7 @@ CREATE TABLE budget_policies (
 );
 
 CREATE TABLE usage_events (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id UUID NOT NULL DEFAULT gen_random_uuid(),
     request_id VARCHAR(64) NOT NULL,
     user_id UUID NOT NULL REFERENCES users(id),
     key_id UUID NOT NULL REFERENCES virtual_keys(id),
@@ -155,10 +155,12 @@ CREATE TABLE usage_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 ) PARTITION BY RANGE (created_at);
 
+ALTER TABLE usage_events ADD PRIMARY KEY (id, created_at);
+
 CREATE INDEX idx_usage_events_user_created ON usage_events(user_id, created_at);
 CREATE INDEX idx_usage_events_key_created ON usage_events(key_id, created_at);
 CREATE INDEX idx_usage_events_recon ON usage_events(reconciliation_status, created_at);
-CREATE UNIQUE INDEX idx_usage_events_request_id ON usage_events(request_id);
+CREATE UNIQUE INDEX idx_usage_events_request_id_created_at ON usage_events(request_id, created_at);
 
 CREATE TABLE daily_aggregates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -248,3 +250,9 @@ BEGIN
         start_date := start_date + interval '1 day';
     END LOOP;
 END $$;
+
+INSERT INTO roles (name, description) VALUES
+    ('super_admin', 'Full system administrator'),
+    ('admin', 'Administrator'),
+    ('user', 'Regular user')
+ON CONFLICT (name) DO NOTHING;

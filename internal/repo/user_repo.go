@@ -10,7 +10,7 @@ import (
 	"github.com/company/llm-gateway/internal/domain"
 )
 
-func toUUID(v pgtype.UUID) uuid.UUID {
+func ToUUID(v pgtype.UUID) uuid.UUID {
 	return uuid.UUID(v.Bytes)
 }
 
@@ -23,7 +23,7 @@ func ToPgUUID(id uuid.UUID) pgtype.UUID {
 
 func ToDomainUser(u *db.User) *domain.User {
 	return &domain.User{
-		ID:           toUUID(u.ID),
+		ID:           ToUUID(u.ID),
 		Username:     u.Username,
 		Email:        u.Email,
 		PasswordHash: u.PasswordHash,
