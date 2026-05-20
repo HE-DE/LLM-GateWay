@@ -14,7 +14,7 @@ func toUUID(v pgtype.UUID) uuid.UUID {
 	return uuid.UUID(v.Bytes)
 }
 
-func toPgUUID(id uuid.UUID) pgtype.UUID {
+func ToPgUUID(id uuid.UUID) pgtype.UUID {
 	var pgid pgtype.UUID
 	pgid.Bytes = [16]byte(id)
 	pgid.Valid = true
@@ -44,7 +44,7 @@ func NewUserRepo(q *Queries) *UserRepo {
 }
 
 func (r *UserRepo) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error) {
-	u, err := r.q.GetUserByID(ctx, toPgUUID(id))
+	u, err := r.q.GetUserByID(ctx, ToPgUUID(id))
 	if err != nil {
 		return nil, err
 	}
