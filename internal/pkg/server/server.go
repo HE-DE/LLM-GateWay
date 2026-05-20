@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -16,13 +16,13 @@ func HealthHandler() gin.HandlerFunc {
 	}
 }
 
-func ReadyHandler(db *sql.DB, rdb *redis.Client) gin.HandlerFunc {
+func ReadyHandler(pool *pgxpool.Pool, rdb *redis.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
 
 		checks := gin.H{}
-		if err := db.PingContext(ctx); err != nil {
+		if err := pool.Ping(ctx); err != nil {
 			checks["database"] = "unreachable"
 		} else {
 			checks["database"] = "ok"

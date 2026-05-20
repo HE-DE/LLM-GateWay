@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/company/llm-gateway/internal/pkg/config"
@@ -35,11 +34,11 @@ func run() error {
 	}
 	log.Init(cfg.Log.Level, cfg.Log.Format)
 
-	db, err := sql.Open("pgx", cfg.Database.DSN())
+	pool, err := pgxpool.New(context.Background(), cfg.Database.DSN())
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	defer db.Close()
+	defer pool.Close()
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     cfg.Redis.Addr,
@@ -51,7 +50,7 @@ func run() error {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.GET("/health", server.HealthHandler())
-	router.GET("/ready", server.ReadyHandler(db, rdb))
+	router.GET("/ready", server.ReadyHandler(pool, rdb))
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Gateway.Port),

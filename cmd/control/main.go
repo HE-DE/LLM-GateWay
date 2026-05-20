@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,10 +11,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/company/llm-gateway/internal/control/auth"
+	"github.com/company/llm-gateway/internal/control/handler"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
+	"github.com/company/llm-gateway/internal/repo"
 )
 
 func main() {
@@ -33,11 +35,17 @@ func run() error {
 	}
 	log.Init(cfg.Log.Level, cfg.Log.Format)
 
-	db, err := sql.Open("pgx", cfg.Database.DSN())
+	pool, err := pgxpool.New(context.Background(), cfg.Database.DSN())
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	defer db.Close()
+	defer pool.Close()
+
+	jwtMgr := auth.NewJWTManager(cfg.Control.JWTSecret, 24*time.Hour)
+
+	queryWrapper := repo.New(pool)
+	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr)
+	userHandler := handler.NewUserHandler(queryWrapper)
 
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -46,6 +54,15 @@ func run() error {
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+
+	router.POST("/api/admin/login", authHandler.Login)
+
+	admin := router.Group("/api/admin")
+	admin.Use(auth.AuthMiddleware(jwtMgr))
+	{
+		admin.POST("/users", auth.RequireRoles("super_admin", "admin"), userHandler.Create)
+		admin.GET("/users", auth.RequireRoles("super_admin", "admin"), userHandler.List)
+	}
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Control.Port),

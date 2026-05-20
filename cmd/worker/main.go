@@ -1,7 +1,7 @@
 package main
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/company/llm-gateway/internal/pkg/config"
@@ -31,11 +31,11 @@ func run() error {
 	}
 	log.Init(cfg.Log.Level, cfg.Log.Format)
 
-	db, err := sql.Open("pgx", cfg.Database.DSN())
+	pool, err := pgxpool.New(context.Background(), cfg.Database.DSN())
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	defer db.Close()
+	defer pool.Close()
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     cfg.Redis.Addr,
@@ -45,7 +45,7 @@ func run() error {
 	defer rdb.Close()
 
 	slog.Info("worker started, waiting for tasks...")
-	_ = db
+	_ = pool
 	_ = rdb
 
 	quit := make(chan os.Signal, 1)
