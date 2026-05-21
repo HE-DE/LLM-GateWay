@@ -62,6 +62,8 @@ services:
     entrypoint: /usr/local/bin/control
     ports:
       - "10086:10086"
+    volumes:
+      - export-data:/app/data/exports
     environment:
       LLM_GATEWAY_DATABASE_HOST: postgres
       LLM_GATEWAY_DATABASE_PORT: "5432"
@@ -83,6 +85,8 @@ services:
   worker:
     build: .
     entrypoint: /usr/local/bin/worker
+    volumes:
+      - export-data:/app/data/exports
     environment:
       LLM_GATEWAY_DATABASE_HOST: postgres
       LLM_GATEWAY_DATABASE_PORT: "5432"
@@ -100,3 +104,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  export-data:

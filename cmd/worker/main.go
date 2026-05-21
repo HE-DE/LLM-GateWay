@@ -17,6 +17,7 @@ import (
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/worker"
+	"github.com/company/llm-gateway/internal/worker/exporter"
 )
 
 func main() {
@@ -52,6 +53,11 @@ func run() error {
 	budgetService := budget.NewRuntimeService(queryWrapper, rdb)
 	reconciler := worker.NewReconciler(pool, budgetService, 500)
 	partitionManager := worker.NewRuntimePartitionManager(pool, 7)
+	exportWorker := exporter.New(queryWrapper, exporter.NewDBQuery(pool), exporter.Config{
+		Directory:    cfg.Export.Directory,
+		MaxRows:      cfg.Export.MaxRows,
+		MaxRangeDays: cfg.Export.MaxRangeDays,
+	})
 	slog.Info("worker started, waiting for tasks...")
 	runWithRedisLock(context.Background(), rdb, "worker:lock:partition", time.Minute, func(ctx context.Context) {
 		if err := partitionManager.RunOnce(ctx); err != nil {
@@ -64,6 +70,12 @@ func run() error {
 
 	ticker := time.NewTicker(time.Duration(cfg.Worker.AggregatorInterval) * time.Second)
 	defer ticker.Stop()
+	exportInterval := time.Duration(cfg.Worker.ExportInterval) * time.Second
+	if exportInterval <= 0 {
+		exportInterval = 30 * time.Second
+	}
+	exportTicker := time.NewTicker(exportInterval)
+	defer exportTicker.Stop()
 
 	for {
 		select {
@@ -88,6 +100,14 @@ func run() error {
 			runWithRedisLock(context.Background(), rdb, "worker:lock:partition", time.Minute, func(ctx context.Context) {
 				if err := partitionManager.RunOnce(ctx); err != nil {
 					slog.Error("partition manager failed", "error", err)
+				}
+			})
+		case <-exportTicker.C:
+			runWithRedisLock(context.Background(), rdb, "worker:lock:exporter", time.Minute, func(ctx context.Context) {
+				if processed, err := exportWorker.RunOnce(ctx); err != nil {
+					slog.Error("exporter failed", "error", err)
+				} else if processed > 0 {
+					slog.Info("exporter completed", "processed", processed)
 				}
 			})
 		}

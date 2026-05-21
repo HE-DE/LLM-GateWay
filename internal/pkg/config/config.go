@@ -33,6 +33,7 @@ type ControlConfig struct {
 type WorkerConfig struct {
 	AggregatorInterval     int `mapstructure:"aggregator_interval_sec"`
 	ReconciliationInterval int `mapstructure:"reconciliation_interval_sec"`
+	ExportInterval         int `mapstructure:"export_interval_sec"`
 }
 
 type ExportConfig struct {
@@ -89,6 +90,7 @@ func Load(path string) (*Config, error) {
 	v.SetDefault("control.port", 10086)
 	v.SetDefault("worker.aggregator_interval_sec", 300)
 	v.SetDefault("worker.reconciliation_interval_sec", 600)
+	v.SetDefault("worker.export_interval_sec", 30)
 	v.SetDefault("export.directory", "data/exports")
 	v.SetDefault("export.max_rows", 100000)
 	v.SetDefault("export.max_range_days", 366)
@@ -107,6 +109,7 @@ func Load(path string) (*Config, error) {
 		"control.jwt_secret",
 		"worker.aggregator_interval_sec",
 		"worker.reconciliation_interval_sec",
+		"worker.export_interval_sec",
 		"export.directory",
 		"export.max_rows",
 		"export.max_range_days",
