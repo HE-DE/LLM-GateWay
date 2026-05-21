@@ -18,6 +18,7 @@ import (
 	"github.com/company/llm-gateway/internal/gateway/circuitbreaker"
 	"github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/gateway/ratelimit"
+	"github.com/company/llm-gateway/internal/gateway/stats"
 	usageest "github.com/company/llm-gateway/internal/gateway/usage"
 	"github.com/company/llm-gateway/internal/provider"
 	"github.com/company/llm-gateway/internal/repo"
@@ -46,7 +47,12 @@ type Dependencies struct {
 	RateLimiter            *ratelimit.Limiter
 	BudgetService          *budget.Service
 	Breaker                *circuitbreaker.Breaker
+	StatsWriter            StatsWriter
 	DefaultMaxOutputTokens int
+}
+
+type StatsWriter interface {
+	Record(ctx context.Context, stats stats.UsageStats) error
 }
 
 type Handler struct {
@@ -356,7 +362,32 @@ func (h *Handler) writeUsage(ctx context.Context, requestID string, authCtx midd
 		IsStreaming:          streaming,
 		StreamInterrupted:    interrupted,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if h.deps.StatsWriter == nil {
+		return nil
+	}
+	statsRow := stats.UsageStats{
+		KeyID:              authCtx.KeyID,
+		UserID:             authCtx.UserID,
+		ModelID:            repo.ToUUID(resolved.Model.ID),
+		RequestCount:       1,
+		InputTokens:        int64(usage.PromptTokens),
+		OutputTokens:       int64(usage.CompletionTokens),
+		TotalTokens:        int64(usage.TotalTokens),
+		InternalCostMicros: billingResult.CostMicros,
+		UpstreamCostMicros: billingResult.CostMicros,
+	}
+	if status == "success" {
+		statsRow.SuccessCount = 1
+	} else {
+		statsRow.ErrorCount = 1
+	}
+	if estimated {
+		statsRow.EstimatedCount = 1
+	}
+	return h.deps.StatsWriter.Record(ctx, statsRow)
 }
 
 func costMicros(usage provider.ChatUsage, price db.ModelPrice) int64 {

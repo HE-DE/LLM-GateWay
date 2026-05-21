@@ -1,8 +1,24 @@
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { getTodayUsage, type TodayUsage } from "../api/client";
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const username = localStorage.getItem("username");
+  const [usage, setUsage] = useState<TodayUsage | null>(null);
+
+  useEffect(() => {
+    getTodayUsage()
+      .then(setUsage)
+      .catch(() => {
+        setUsage({
+          request_count: "0",
+          total_tokens: "0",
+          estimated_count: "0",
+          internal_cost_micros: "0",
+        });
+      });
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem("token");
@@ -25,6 +41,13 @@ export default function Dashboard() {
         </div>
       </header>
 
+      <div className="mb-6 grid gap-3 md:grid-cols-4">
+        <Stat label="Requests" value={usage?.request_count ?? "0"} />
+        <Stat label="Tokens" value={usage?.total_tokens ?? "0"} />
+        <Stat label="Estimated" value={usage?.estimated_count ?? "0"} />
+        <Stat label="Cost micros" value={usage?.internal_cost_micros ?? "0"} />
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2">
         <Link className="rounded border border-slate-200 bg-white p-5 hover:border-slate-400" to="/users">
           <h2 className="mb-2 text-base font-semibold">Users</h2>
@@ -35,6 +58,15 @@ export default function Dashboard() {
           <p className="text-sm text-slate-600">Create keys and inspect masked key status.</p>
         </Link>
       </div>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded border border-slate-200 bg-white p-4">
+      <div className="text-xs font-medium uppercase text-slate-500">{label}</div>
+      <div className="mt-2 text-xl font-semibold">{value}</div>
     </div>
   );
 }

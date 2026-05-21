@@ -38,3 +38,14 @@ export const api = {
       body: JSON.stringify(body),
     }),
 };
+
+export type TodayUsage = {
+  request_count: string;
+  total_tokens: string;
+  estimated_count: string;
+  internal_cost_micros: string;
+};
+
+export function getTodayUsage(): Promise<TodayUsage> {
+  return api.get("/usage/today");
+}

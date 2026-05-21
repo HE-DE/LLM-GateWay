@@ -20,6 +20,7 @@ import (
 	"github.com/company/llm-gateway/internal/gateway/circuitbreaker"
 	"github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/gateway/ratelimit"
+	"github.com/company/llm-gateway/internal/gateway/stats"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
@@ -64,6 +65,7 @@ func run() error {
 		RateLimiter:            ratelimit.NewRuntimeLimiter(rdb),
 		BudgetService:          budget.NewRuntimeService(queryWrapper, rdb),
 		Breaker:                circuitbreaker.NewRuntimeBreaker(rdb, queryWrapper, circuitbreaker.Config{}),
+		StatsWriter:            stats.NewRuntimeWriter(rdb),
 		DefaultMaxOutputTokens: 1024,
 	})
 
