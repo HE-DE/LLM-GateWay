@@ -1,18 +1,21 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"github.com/company/llm-gateway/internal/db"
+	gatewaymw "github.com/company/llm-gateway/internal/gateway/middleware"
 	keycrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/repo"
 )
 
 type KeyHandler struct {
-	repo *repo.Queries
+	repo             *repo.Queries
+	cacheInvalidator keyCacheInvalidator
 }
 
 type CreateKeyRequest struct {
@@ -20,8 +23,16 @@ type CreateKeyRequest struct {
 	Name   string `json:"name" binding:"required"`
 }
 
-func NewKeyHandler(r *repo.Queries) *KeyHandler {
-	return &KeyHandler{repo: r}
+type keyCacheInvalidator interface {
+	Delete(ctx context.Context, key string) error
+}
+
+func NewKeyHandler(r *repo.Queries, invalidators ...keyCacheInvalidator) *KeyHandler {
+	var invalidator keyCacheInvalidator
+	if len(invalidators) > 0 {
+		invalidator = invalidators[0]
+	}
+	return &KeyHandler{repo: r, cacheInvalidator: invalidator}
 }
 
 func (h *KeyHandler) Create(c *gin.Context) {
@@ -97,7 +108,8 @@ func (h *KeyHandler) updateStatus(c *gin.Context, status string, action string) 
 	if !ok {
 		return
 	}
-	if _, err := h.repo.GetKeyByID(c.Request.Context(), repo.ToPgUUID(id)); err != nil {
+	key, err := h.repo.GetKeyByID(c.Request.Context(), repo.ToPgUUID(id))
+	if err != nil {
 		writeDBReadError(c, err)
 		return
 	}
@@ -108,8 +120,19 @@ func (h *KeyHandler) updateStatus(c *gin.Context, status string, action string) 
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
+	if err := invalidateKeyAuthCache(c.Request.Context(), h.cacheInvalidator, key.KeyHash); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
 	auditFromRequest(c, h.repo, action, "virtual_key", id)
 	c.JSON(http.StatusOK, gin.H{"id": id.String(), "status": status})
+}
+
+func invalidateKeyAuthCache(ctx context.Context, invalidator keyCacheInvalidator, keyHash string) error {
+	if invalidator == nil {
+		return nil
+	}
+	return invalidator.Delete(ctx, gatewaymw.KeyAuthCacheKey(keyHash))
 }
 
 func keyResponse(key db.VirtualKey) gin.H {

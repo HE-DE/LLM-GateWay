@@ -19,6 +19,7 @@ import (
 	"github.com/company/llm-gateway/internal/control/auth"
 	"github.com/company/llm-gateway/internal/control/bootstrap"
 	"github.com/company/llm-gateway/internal/control/handler"
+	"github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
@@ -63,7 +64,7 @@ func run() error {
 	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr, handler.NewRedisLoginLimiter(rdb, 5, 15*time.Minute))
 	userHandler := handler.NewUserHandler(queryWrapper)
 	roleHandler := handler.NewRoleHandler(queryWrapper)
-	keyHandler := handler.NewKeyHandler(queryWrapper)
+	keyHandler := handler.NewKeyHandler(queryWrapper, middleware.NewRedisKeyAuthCache(rdb))
 	auditHandler := handler.NewAuditHandler(queryWrapper)
 
 	router := gin.New()
