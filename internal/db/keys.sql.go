@@ -143,6 +143,27 @@ func (q *Queries) GetKeyByID(ctx context.Context, id pgtype.UUID) (VirtualKey, e
 	return i, err
 }
 
+const getKeyByIDForUpdate = `-- name: GetKeyByIDForUpdate :one
+SELECT id, user_id, key_hash, key_prefix, name, status, expires_at, created_at, updated_at FROM virtual_keys WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetKeyByIDForUpdate(ctx context.Context, id pgtype.UUID) (VirtualKey, error) {
+	row := q.db.QueryRow(ctx, getKeyByIDForUpdate, id)
+	var i VirtualKey
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.KeyHash,
+		&i.KeyPrefix,
+		&i.Name,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getKeyPermission = `-- name: GetKeyPermission :one
 SELECT id, key_id, rpm_limit, tpm_limit, max_concurrent, max_output_tokens, allow_streaming, created_at, updated_at FROM key_permissions WHERE key_id = $1
 `
@@ -162,6 +183,51 @@ func (q *Queries) GetKeyPermission(ctx context.Context, keyID pgtype.UUID) (KeyP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getKeyPermissionForUpdate = `-- name: GetKeyPermissionForUpdate :one
+SELECT id, key_id, rpm_limit, tpm_limit, max_concurrent, max_output_tokens, allow_streaming, created_at, updated_at FROM key_permissions WHERE key_id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetKeyPermissionForUpdate(ctx context.Context, keyID pgtype.UUID) (KeyPermission, error) {
+	row := q.db.QueryRow(ctx, getKeyPermissionForUpdate, keyID)
+	var i KeyPermission
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.MaxConcurrent,
+		&i.MaxOutputTokens,
+		&i.AllowStreaming,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listExplicitAllowedModelsForKey = `-- name: ListExplicitAllowedModelsForKey :many
+SELECT model_id FROM key_allowed_models WHERE key_id = $1 ORDER BY created_at ASC
+`
+
+func (q *Queries) ListExplicitAllowedModelsForKey(ctx context.Context, keyID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listExplicitAllowedModelsForKey, keyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var model_id pgtype.UUID
+		if err := rows.Scan(&model_id); err != nil {
+			return nil, err
+		}
+		items = append(items, model_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listKeys = `-- name: ListKeys :many

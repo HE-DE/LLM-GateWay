@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -63,14 +65,24 @@ func (h *UserHandler) Create(c *gin.Context) {
 }
 
 func (h *UserHandler) List(c *gin.Context) {
-	users, err := h.repo.ListUsers(c.Request.Context(), db.ListUsersParams{Limit: 50})
+	limit := parseBoundedIntQuery(c, "limit", 50, 200)
+	offset := parseBoundedIntQuery(c, "offset", 0, 0)
+	users, err := h.repo.ListUsersPaged(c.Request.Context(), db.ListUsersPagedParams{
+		Limit:  int32(limit),
+		Offset: int32(offset),
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 	items := make([]gin.H, 0, len(users))
 	for _, user := range users {
-		items = append(items, userResponse(user))
+		item, err := h.userResponseWithRoles(c.Request.Context(), user)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		items = append(items, item)
 	}
 	c.JSON(http.StatusOK, items)
 }
@@ -85,7 +97,12 @@ func (h *UserHandler) Get(c *gin.Context) {
 		writeDBReadError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, userResponse(user))
+	resp, err := h.userResponseWithRoles(c.Request.Context(), user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 func (h *UserHandler) Update(c *gin.Context) {
@@ -140,6 +157,39 @@ func writeDBReadError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+}
+
+func parseBoundedIntQuery(c *gin.Context, name string, defaultValue int, maxValue int) int {
+	raw := c.Query(name)
+	if raw == "" {
+		return defaultValue
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return defaultValue
+	}
+	if maxValue > 0 && value > maxValue {
+		return maxValue
+	}
+	return value
+}
+
+func (h *UserHandler) userResponseWithRoles(ctx context.Context, user db.User) (gin.H, error) {
+	roles, err := h.repo.ListUserRoles(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	resp := userResponse(user)
+	resp["roles"] = roleNames(roles)
+	return resp, nil
+}
+
+func roleNames(roles []db.Role) []string {
+	names := make([]string, 0, len(roles))
+	for _, role := range roles {
+		names = append(names, role.Name)
+	}
+	return names
 }
 
 func userResponse(user db.User) gin.H {
