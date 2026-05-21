@@ -14,6 +14,7 @@ import (
 
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
+	"github.com/company/llm-gateway/internal/worker"
 )
 
 func main() {
@@ -44,9 +45,8 @@ func run() error {
 	})
 	defer rdb.Close()
 
+	aggregator := worker.NewAggregator(pool, 500)
 	slog.Info("worker started, waiting for tasks...")
-	_ = pool
-	_ = rdb
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -60,7 +60,22 @@ func run() error {
 			slog.Info("shutting down worker")
 			return nil
 		case <-ticker.C:
-			slog.Info("worker heartbeat")
+			runWithRedisLock(context.Background(), rdb, "worker:lock:aggregator", time.Minute, func(ctx context.Context) {
+				if processed, err := aggregator.RunOnce(ctx, time.Now().Add(-24*time.Hour), time.Now().Add(time.Minute)); err != nil {
+					slog.Error("aggregator failed", "error", err)
+				} else {
+					slog.Info("aggregator completed", "processed", processed)
+				}
+			})
 		}
 	}
+}
+
+func runWithRedisLock(ctx context.Context, rdb *redis.Client, key string, ttl time.Duration, fn func(context.Context)) {
+	locked, err := rdb.SetNX(ctx, key, "1", ttl).Result()
+	if err != nil || !locked {
+		return
+	}
+	defer rdb.Del(ctx, key)
+	fn(ctx)
 }
