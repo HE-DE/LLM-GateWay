@@ -19,7 +19,8 @@ import (
 	"github.com/company/llm-gateway/internal/control/auth"
 	"github.com/company/llm-gateway/internal/control/bootstrap"
 	"github.com/company/llm-gateway/internal/control/handler"
-	"github.com/company/llm-gateway/internal/gateway/middleware"
+	controlmiddleware "github.com/company/llm-gateway/internal/control/middleware"
+	gatewaymiddleware "github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
@@ -64,7 +65,7 @@ func run() error {
 	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr, handler.NewRedisLoginLimiter(rdb, 5, 15*time.Minute))
 	userHandler := handler.NewUserHandler(queryWrapper)
 	roleHandler := handler.NewRoleHandler(queryWrapper)
-	keyHandler := handler.NewKeyHandler(queryWrapper, middleware.NewRedisKeyAuthCache(rdb))
+	keyHandler := handler.NewKeyHandler(queryWrapper, gatewaymiddleware.NewRedisKeyAuthCache(rdb))
 	auditHandler := handler.NewAuditHandler(queryWrapper)
 	providerHandler := handler.NewProviderHandler(queryWrapper)
 	modelHandler := handler.NewModelHandler(queryWrapper)
@@ -74,14 +75,26 @@ func run() error {
 
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(controlmiddleware.SecurityHeaders())
 
 	router.GET("/health", server.HealthHandler())
 	router.GET("/ready", server.ReadyHandler(pool, rdb))
 
-	router.POST("/api/admin/login", authHandler.Login)
+	loginLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
+		LimitPerMinute: 20,
+	})
+	adminLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
+		LimitPerMinute: 120,
+	})
+	auditLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
+		LimitPerMinute: 30,
+	})
+
+	router.POST("/api/admin/login", loginLimiter.Require("login"), authHandler.Login)
 
 	admin := router.Group("/api/admin")
 	admin.Use(auth.AuthMiddleware(jwtMgr))
+	admin.Use(adminLimiter.Require("user"))
 	{
 		admin.POST("/users", auth.RequireRoles("super_admin", "admin"), userHandler.Create)
 		admin.GET("/users", auth.RequireRoles("super_admin", "admin"), userHandler.List)
@@ -94,7 +107,7 @@ func run() error {
 		admin.GET("/keys", auth.RequireRoles("super_admin", "admin"), keyHandler.List)
 		admin.POST("/keys/:id/disable", auth.RequireRoles("super_admin", "admin"), keyHandler.Disable)
 		admin.POST("/keys/:id/revoke", auth.RequireRoles("super_admin", "admin"), keyHandler.Revoke)
-		admin.GET("/audit", auth.RequireRoles("super_admin", "admin"), auditHandler.List)
+		admin.GET("/audit", auditLimiter.Require("audit"), auth.RequireRoles("super_admin", "admin"), auditHandler.List)
 		admin.GET("/providers", auth.RequireRoles("super_admin", "admin"), providerHandler.List)
 		admin.POST("/providers", auth.RequireRoles("super_admin", "admin"), providerHandler.Create)
 		admin.PUT("/providers/:id", auth.RequireRoles("super_admin", "admin"), providerHandler.Update)
