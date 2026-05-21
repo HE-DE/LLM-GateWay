@@ -51,7 +51,13 @@ func run() error {
 	queryWrapper := repo.New(pool)
 	budgetService := budget.NewRuntimeService(queryWrapper, rdb)
 	reconciler := worker.NewReconciler(pool, budgetService, 500)
+	partitionManager := worker.NewRuntimePartitionManager(pool, 7)
 	slog.Info("worker started, waiting for tasks...")
+	runWithRedisLock(context.Background(), rdb, "worker:lock:partition", time.Minute, func(ctx context.Context) {
+		if err := partitionManager.RunOnce(ctx); err != nil {
+			slog.Error("partition manager failed", "error", err)
+		}
+	})
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -77,6 +83,11 @@ func run() error {
 					slog.Error("reconciliation failed", "error", err)
 				} else {
 					slog.Info("reconciliation completed", "processed", processed)
+				}
+			})
+			runWithRedisLock(context.Background(), rdb, "worker:lock:partition", time.Minute, func(ctx context.Context) {
+				if err := partitionManager.RunOnce(ctx); err != nil {
+					slog.Error("partition manager failed", "error", err)
 				}
 			})
 		}
