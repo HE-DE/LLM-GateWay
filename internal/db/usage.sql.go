@@ -425,6 +425,196 @@ func (q *Queries) UpsertDailyAggregate(ctx context.Context, arg UpsertDailyAggre
 	return err
 }
 
+const usageBreakdown = `-- name: UsageBreakdown :many
+SELECT
+    CASE
+        WHEN $1::text = 'user' THEN usage_events.user_id::text
+        WHEN $1::text = 'key' THEN usage_events.key_id::text
+        WHEN $1::text = 'provider' THEN usage_events.provider_id::text
+        WHEN $1::text = 'model' THEN usage_events.model_id::text
+        WHEN $1::text = 'status' THEN usage_events.request_status
+    END AS group_id,
+    CASE
+        WHEN $1::text = 'user' THEN users.username
+        WHEN $1::text = 'key' THEN virtual_keys.name
+        WHEN $1::text = 'provider' THEN providers.name
+        WHEN $1::text = 'model' THEN models.platform_name
+        WHEN $1::text = 'status' THEN usage_events.request_status
+    END AS group_name,
+    count(*)::bigint AS request_count,
+    count(*) FILTER (WHERE usage_events.request_status = 'success')::bigint AS success_count,
+    count(*) FILTER (WHERE usage_events.request_status <> 'success')::bigint AS error_count,
+    coalesce(sum(usage_events.input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(usage_events.output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(usage_events.total_tokens), 0)::bigint AS total_tokens,
+    coalesce(sum(usage_events.upstream_cost), 0)::numeric AS upstream_cost,
+    coalesce(sum(usage_events.internal_cost), 0)::numeric AS internal_cost,
+    count(*) FILTER (WHERE usage_events.is_estimated = true)::bigint AS estimated_count
+FROM usage_events
+JOIN users ON users.id = usage_events.user_id
+JOIN virtual_keys ON virtual_keys.id = usage_events.key_id
+JOIN providers ON providers.id = usage_events.provider_id
+JOIN models ON models.id = usage_events.model_id
+WHERE usage_events.created_at >= $2 AND usage_events.created_at < $3
+  AND ($4::uuid IS NULL OR usage_events.user_id = $4)
+  AND ($5::uuid IS NULL OR usage_events.key_id = $5)
+  AND ($6::uuid IS NULL OR usage_events.provider_id = $6)
+  AND ($7::uuid IS NULL OR usage_events.model_id = $7)
+GROUP BY 1, 2
+ORDER BY request_count DESC, group_name ASC
+LIMIT $9 OFFSET $8
+`
+
+type UsageBreakdownParams struct {
+	GroupBy    string             `json:"group_by"`
+	StartAt    pgtype.Timestamptz `json:"start_at"`
+	EndAt      pgtype.Timestamptz `json:"end_at"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	KeyID      pgtype.UUID        `json:"key_id"`
+	ProviderID pgtype.UUID        `json:"provider_id"`
+	ModelID    pgtype.UUID        `json:"model_id"`
+	OffsetRows int32              `json:"offset_rows"`
+	LimitRows  int32              `json:"limit_rows"`
+}
+
+type UsageBreakdownRow struct {
+	GroupID        interface{}    `json:"group_id"`
+	GroupName      interface{}    `json:"group_name"`
+	RequestCount   int64          `json:"request_count"`
+	SuccessCount   int64          `json:"success_count"`
+	ErrorCount     int64          `json:"error_count"`
+	InputTokens    int64          `json:"input_tokens"`
+	OutputTokens   int64          `json:"output_tokens"`
+	TotalTokens    int64          `json:"total_tokens"`
+	UpstreamCost   pgtype.Numeric `json:"upstream_cost"`
+	InternalCost   pgtype.Numeric `json:"internal_cost"`
+	EstimatedCount int64          `json:"estimated_count"`
+}
+
+func (q *Queries) UsageBreakdown(ctx context.Context, arg UsageBreakdownParams) ([]UsageBreakdownRow, error) {
+	rows, err := q.db.Query(ctx, usageBreakdown,
+		arg.GroupBy,
+		arg.StartAt,
+		arg.EndAt,
+		arg.UserID,
+		arg.KeyID,
+		arg.ProviderID,
+		arg.ModelID,
+		arg.OffsetRows,
+		arg.LimitRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageBreakdownRow
+	for rows.Next() {
+		var i UsageBreakdownRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupName,
+			&i.RequestCount,
+			&i.SuccessCount,
+			&i.ErrorCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.TotalTokens,
+			&i.UpstreamCost,
+			&i.InternalCost,
+			&i.EstimatedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageDaily = `-- name: UsageDaily :many
+SELECT
+    date_trunc('day', created_at)::date AS date,
+    count(*)::bigint AS request_count,
+    count(*) FILTER (WHERE request_status = 'success')::bigint AS success_count,
+    count(*) FILTER (WHERE request_status <> 'success')::bigint AS error_count,
+    coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(total_tokens), 0)::bigint AS total_tokens,
+    coalesce(sum(upstream_cost), 0)::numeric AS upstream_cost,
+    coalesce(sum(internal_cost), 0)::numeric AS internal_cost,
+    count(*) FILTER (WHERE is_estimated = true)::bigint AS estimated_count
+FROM usage_events
+WHERE created_at >= $1 AND created_at < $2
+  AND ($3::uuid IS NULL OR user_id = $3)
+  AND ($4::uuid IS NULL OR key_id = $4)
+  AND ($5::uuid IS NULL OR provider_id = $5)
+  AND ($6::uuid IS NULL OR model_id = $6)
+GROUP BY 1
+ORDER BY 1 ASC
+`
+
+type UsageDailyParams struct {
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CreatedAt_2 pgtype.Timestamptz `json:"created_at_2"`
+	Column3     pgtype.UUID        `json:"column_3"`
+	Column4     pgtype.UUID        `json:"column_4"`
+	Column5     pgtype.UUID        `json:"column_5"`
+	Column6     pgtype.UUID        `json:"column_6"`
+}
+
+type UsageDailyRow struct {
+	Date           pgtype.Date    `json:"date"`
+	RequestCount   int64          `json:"request_count"`
+	SuccessCount   int64          `json:"success_count"`
+	ErrorCount     int64          `json:"error_count"`
+	InputTokens    int64          `json:"input_tokens"`
+	OutputTokens   int64          `json:"output_tokens"`
+	TotalTokens    int64          `json:"total_tokens"`
+	UpstreamCost   pgtype.Numeric `json:"upstream_cost"`
+	InternalCost   pgtype.Numeric `json:"internal_cost"`
+	EstimatedCount int64          `json:"estimated_count"`
+}
+
+func (q *Queries) UsageDaily(ctx context.Context, arg UsageDailyParams) ([]UsageDailyRow, error) {
+	rows, err := q.db.Query(ctx, usageDaily,
+		arg.CreatedAt,
+		arg.CreatedAt_2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageDailyRow
+	for rows.Next() {
+		var i UsageDailyRow
+		if err := rows.Scan(
+			&i.Date,
+			&i.RequestCount,
+			&i.SuccessCount,
+			&i.ErrorCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.TotalTokens,
+			&i.UpstreamCost,
+			&i.InternalCost,
+			&i.EstimatedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const usageSummary = `-- name: UsageSummary :one
 SELECT
     count(*)::bigint AS request_count,

@@ -2,14 +2,21 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
+	"github.com/company/llm-gateway/internal/control/usagequery"
+	"github.com/company/llm-gateway/internal/repo"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
 type UsageHandler struct {
 	redis statsReader
+	usage *usagequery.Service
 }
 
 type statsReader interface {
@@ -18,6 +25,10 @@ type statsReader interface {
 
 func NewUsageHandler(redis statsReader) *UsageHandler {
 	return &UsageHandler{redis: redis}
+}
+
+func NewUsageQueryHandler(redis statsReader, q *repo.Queries) *UsageHandler {
+	return &UsageHandler{redis: redis, usage: usagequery.New(q, time.Now)}
 }
 
 func (h *UsageHandler) Today(c *gin.Context) {
@@ -44,4 +55,158 @@ func statsDefault(stats map[string]string, field string) string {
 		return value
 	}
 	return "0"
+}
+
+func (h *UsageHandler) Summary(c *gin.Context) {
+	service, ok := h.queryService(c)
+	if !ok {
+		return
+	}
+	filters, ok := usageFilters(c)
+	if !ok {
+		return
+	}
+	summary, err := service.Summary(c.Request.Context(), filters)
+	usageResponse(c, summary, err)
+}
+
+func (h *UsageHandler) Daily(c *gin.Context) {
+	service, ok := h.queryService(c)
+	if !ok {
+		return
+	}
+	filters, ok := usageFilters(c)
+	if !ok {
+		return
+	}
+	daily, err := service.Daily(c.Request.Context(), filters)
+	usageResponse(c, daily, err)
+}
+
+func (h *UsageHandler) Breakdown(c *gin.Context) {
+	service, ok := h.queryService(c)
+	if !ok {
+		return
+	}
+	filters, ok := usageFilters(c)
+	if !ok {
+		return
+	}
+	breakdown, err := service.Breakdown(c.Request.Context(), filters)
+	usageResponse(c, breakdown, err)
+}
+
+func (h *UsageHandler) Events(c *gin.Context) {
+	service, ok := h.queryService(c)
+	if !ok {
+		return
+	}
+	filters, ok := usageFilters(c)
+	if !ok {
+		return
+	}
+	events, err := service.Events(c.Request.Context(), filters)
+	usageResponse(c, events, err)
+}
+
+func (h *UsageHandler) queryService(c *gin.Context) (*usagequery.Service, bool) {
+	if h.usage == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage_query_unavailable"})
+		return nil, false
+	}
+	return h.usage, true
+}
+
+func usageResponse(c *gin.Context, body any, err error) {
+	if err == nil {
+		c.JSON(http.StatusOK, body)
+		return
+	}
+	if errors.Is(err, usagequery.ErrInvalidFilters) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+}
+
+func usageFilters(c *gin.Context) (usagequery.Filters, bool) {
+	var filters usagequery.Filters
+	filters.Preset = c.DefaultQuery("preset", "7d")
+	filters.GroupBy = c.Query("group_by")
+
+	if raw := c.Query("start_at"); raw != "" {
+		value, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid start_at"})
+			return usagequery.Filters{}, false
+		}
+		filters.StartAt = value
+	}
+	if raw := c.Query("end_at"); raw != "" {
+		value, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid end_at"})
+			return usagequery.Filters{}, false
+		}
+		filters.EndAt = value
+	}
+
+	userID, ok := optionalUUID(c, "user_id")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.UserID = userID
+	keyID, ok := optionalUUID(c, "key_id")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.KeyID = keyID
+	providerID, ok := optionalUUID(c, "provider_id")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.ProviderID = providerID
+	modelID, ok := optionalUUID(c, "model_id")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.ModelID = modelID
+
+	limit, ok := optionalInt32(c, "limit")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.Limit = limit
+	offset, ok := optionalInt32(c, "offset")
+	if !ok {
+		return usagequery.Filters{}, false
+	}
+	filters.Offset = offset
+	return filters, true
+}
+
+func optionalUUID(c *gin.Context, name string) (*uuid.UUID, bool) {
+	raw := c.Query(name)
+	if raw == "" {
+		return nil, true
+	}
+	value, err := uuid.Parse(raw)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid " + name})
+		return nil, false
+	}
+	return &value, true
+}
+
+func optionalInt32(c *gin.Context, name string) (int32, bool) {
+	raw := c.Query(name)
+	if raw == "" {
+		return 0, true
+	}
+	value, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid " + name})
+		return 0, false
+	}
+	return int32(value), true
 }

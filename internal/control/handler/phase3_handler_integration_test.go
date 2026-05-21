@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -570,6 +571,7 @@ func TestPhase3ManagementPreInvalidationFailurePreventsMutation(t *testing.T) {
 }
 
 type settingsIntegrationDB interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
@@ -601,6 +603,7 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 	modelHandler := NewModelHandler(q)
 	priceHandler := NewPriceHandler(q)
 	budgetHandler := NewBudgetHandler(q)
+	usageHandler := NewUsageQueryHandler(containers.Redis, q)
 
 	router := gin.New()
 	router.POST("/api/admin/login", authHandler.Login)
@@ -629,6 +632,10 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 		admin.GET("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.List)
 		admin.POST("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.Create)
 		admin.PUT("/budgets/:id", auth.RequireRoles("super_admin", "admin"), budgetHandler.Update)
+		admin.GET("/usage/summary", auth.RequireRoles("super_admin", "admin"), usageHandler.Summary)
+		admin.GET("/usage/daily", auth.RequireRoles("super_admin", "admin"), usageHandler.Daily)
+		admin.GET("/usage/breakdown", auth.RequireRoles("super_admin", "admin"), usageHandler.Breakdown)
+		admin.GET("/usage/events", auth.RequireRoles("super_admin", "admin"), usageHandler.Events)
 	}
 
 	return router, q, phase3ManagementDB{settingsIntegrationDB: containers.Pool, invalidator: invalidator}, jwtMgr
