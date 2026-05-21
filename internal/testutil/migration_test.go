@@ -28,6 +28,8 @@ func TestInitialMigrationCreatesPhase1Baseline(t *testing.T) {
 		"gateway_request_logs",
 		"provider_health_events",
 		"usage_aggregation_marks",
+		"system_settings",
+		"export_download_tokens",
 	}
 	for _, table := range requiredTables {
 		var exists bool

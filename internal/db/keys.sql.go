@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addKeyAllowedModel = `-- name: AddKeyAllowedModel :exec
+INSERT INTO key_allowed_models (key_id, model_id)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type AddKeyAllowedModelParams struct {
+	KeyID   pgtype.UUID `json:"key_id"`
+	ModelID pgtype.UUID `json:"model_id"`
+}
+
+func (q *Queries) AddKeyAllowedModel(ctx context.Context, arg AddKeyAllowedModelParams) error {
+	_, err := q.db.Exec(ctx, addKeyAllowedModel, arg.KeyID, arg.ModelID)
+	return err
+}
+
 const createKey = `-- name: CreateKey :one
 INSERT INTO virtual_keys (user_id, key_hash, key_prefix, name, status, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, user_id, key_hash, key_prefix, name, status, expires_at, created_at, updated_at
 `
@@ -230,6 +246,60 @@ func (q *Queries) ListKeysByUser(ctx context.Context, arg ListKeysByUserParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const replaceKeyAllowedModels = `-- name: ReplaceKeyAllowedModels :exec
+DELETE FROM key_allowed_models WHERE key_id = $1
+`
+
+func (q *Queries) ReplaceKeyAllowedModels(ctx context.Context, keyID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, replaceKeyAllowedModels, keyID)
+	return err
+}
+
+const updateKeyPermission = `-- name: UpdateKeyPermission :one
+UPDATE key_permissions
+SET rpm_limit = $2,
+    tpm_limit = $3,
+    max_concurrent = $4,
+    max_output_tokens = $5,
+    allow_streaming = $6,
+    updated_at = now()
+WHERE key_id = $1
+RETURNING id, key_id, rpm_limit, tpm_limit, max_concurrent, max_output_tokens, allow_streaming, created_at, updated_at
+`
+
+type UpdateKeyPermissionParams struct {
+	KeyID           pgtype.UUID `json:"key_id"`
+	RpmLimit        int32       `json:"rpm_limit"`
+	TpmLimit        int32       `json:"tpm_limit"`
+	MaxConcurrent   int32       `json:"max_concurrent"`
+	MaxOutputTokens int32       `json:"max_output_tokens"`
+	AllowStreaming  bool        `json:"allow_streaming"`
+}
+
+func (q *Queries) UpdateKeyPermission(ctx context.Context, arg UpdateKeyPermissionParams) (KeyPermission, error) {
+	row := q.db.QueryRow(ctx, updateKeyPermission,
+		arg.KeyID,
+		arg.RpmLimit,
+		arg.TpmLimit,
+		arg.MaxConcurrent,
+		arg.MaxOutputTokens,
+		arg.AllowStreaming,
+	)
+	var i KeyPermission
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.RpmLimit,
+		&i.TpmLimit,
+		&i.MaxConcurrent,
+		&i.MaxOutputTokens,
+		&i.AllowStreaming,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateKeyStatus = `-- name: UpdateKeyStatus :exec

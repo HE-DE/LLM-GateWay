@@ -43,3 +43,56 @@ DO UPDATE SET
     avg_latency_ms = EXCLUDED.avg_latency_ms,
     estimated_count = daily_aggregates.estimated_count + EXCLUDED.estimated_count,
     updated_at = now();
+
+-- name: UsageSummary :one
+SELECT
+    count(*)::bigint AS request_count,
+    count(*) FILTER (WHERE request_status = 'success')::bigint AS success_count,
+    count(*) FILTER (WHERE request_status <> 'success')::bigint AS error_count,
+    coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(total_tokens), 0)::bigint AS total_tokens,
+    coalesce(sum(upstream_cost), 0)::numeric AS upstream_cost,
+    coalesce(sum(internal_cost), 0)::numeric AS internal_cost,
+    count(*) FILTER (WHERE is_estimated = true)::bigint AS estimated_count
+FROM usage_events
+WHERE created_at >= $1 AND created_at < $2
+  AND ($3::uuid IS NULL OR user_id = $3)
+  AND ($4::uuid IS NULL OR key_id = $4)
+  AND ($5::uuid IS NULL OR provider_id = $5)
+  AND ($6::uuid IS NULL OR model_id = $6);
+
+-- name: ListUsageEventsFiltered :many
+SELECT
+    id,
+    request_id,
+    user_id,
+    key_id,
+    provider_id,
+    model_id,
+    request_status,
+    error_type,
+    input_tokens,
+    output_tokens,
+    total_tokens,
+    cache_hit_input_tokens,
+    cache_miss_input_tokens,
+    upstream_cost,
+    internal_cost,
+    currency,
+    latency_ms,
+    first_token_latency_ms,
+    usage_source,
+    is_estimated,
+    reconciliation_status,
+    is_streaming,
+    stream_interrupted,
+    created_at
+FROM usage_events
+WHERE created_at >= $1 AND created_at < $2
+  AND ($3::uuid IS NULL OR user_id = $3)
+  AND ($4::uuid IS NULL OR key_id = $4)
+  AND ($5::uuid IS NULL OR provider_id = $5)
+  AND ($6::uuid IS NULL OR model_id = $6)
+ORDER BY created_at DESC
+LIMIT $7 OFFSET $8;

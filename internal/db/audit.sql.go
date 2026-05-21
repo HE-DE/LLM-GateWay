@@ -88,3 +88,62 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 	}
 	return items, nil
 }
+
+const listAuditLogsFiltered = `-- name: ListAuditLogsFiltered :many
+SELECT id, actor_id, action, target_type, target_id, detail, ip_address, created_at
+FROM audit_logs
+WHERE ($1::uuid IS NULL OR actor_id = $1::uuid)
+  AND ($2::text IS NULL OR action = $2::text)
+  AND ($3::text IS NULL OR target_type = $3::text)
+  AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
+ORDER BY created_at DESC
+LIMIT $7 OFFSET $6
+`
+
+type ListAuditLogsFilteredParams struct {
+	ActorID    pgtype.UUID        `json:"actor_id"`
+	Action     *string            `json:"action"`
+	TargetType *string            `json:"target_type"`
+	StartAt    pgtype.Timestamptz `json:"start_at"`
+	EndAt      pgtype.Timestamptz `json:"end_at"`
+	Offset     int32              `json:"offset"`
+	Limit      int32              `json:"limit"`
+}
+
+func (q *Queries) ListAuditLogsFiltered(ctx context.Context, arg ListAuditLogsFilteredParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listAuditLogsFiltered,
+		arg.ActorID,
+		arg.Action,
+		arg.TargetType,
+		arg.StartAt,
+		arg.EndAt,
+		arg.Offset,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorID,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.Detail,
+			&i.IpAddress,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

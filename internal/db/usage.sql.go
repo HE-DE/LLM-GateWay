@@ -218,6 +218,134 @@ func (q *Queries) ListUnaggregatedUsageEvents(ctx context.Context, arg ListUnagg
 	return items, nil
 }
 
+const listUsageEventsFiltered = `-- name: ListUsageEventsFiltered :many
+SELECT
+    id,
+    request_id,
+    user_id,
+    key_id,
+    provider_id,
+    model_id,
+    request_status,
+    error_type,
+    input_tokens,
+    output_tokens,
+    total_tokens,
+    cache_hit_input_tokens,
+    cache_miss_input_tokens,
+    upstream_cost,
+    internal_cost,
+    currency,
+    latency_ms,
+    first_token_latency_ms,
+    usage_source,
+    is_estimated,
+    reconciliation_status,
+    is_streaming,
+    stream_interrupted,
+    created_at
+FROM usage_events
+WHERE created_at >= $1 AND created_at < $2
+  AND ($3::uuid IS NULL OR user_id = $3)
+  AND ($4::uuid IS NULL OR key_id = $4)
+  AND ($5::uuid IS NULL OR provider_id = $5)
+  AND ($6::uuid IS NULL OR model_id = $6)
+ORDER BY created_at DESC
+LIMIT $7 OFFSET $8
+`
+
+type ListUsageEventsFilteredParams struct {
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CreatedAt_2 pgtype.Timestamptz `json:"created_at_2"`
+	Column3     pgtype.UUID        `json:"column_3"`
+	Column4     pgtype.UUID        `json:"column_4"`
+	Column5     pgtype.UUID        `json:"column_5"`
+	Column6     pgtype.UUID        `json:"column_6"`
+	Limit       int32              `json:"limit"`
+	Offset      int32              `json:"offset"`
+}
+
+type ListUsageEventsFilteredRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	RequestID            string             `json:"request_id"`
+	UserID               pgtype.UUID        `json:"user_id"`
+	KeyID                pgtype.UUID        `json:"key_id"`
+	ProviderID           pgtype.UUID        `json:"provider_id"`
+	ModelID              pgtype.UUID        `json:"model_id"`
+	RequestStatus        string             `json:"request_status"`
+	ErrorType            *string            `json:"error_type"`
+	InputTokens          int32              `json:"input_tokens"`
+	OutputTokens         int32              `json:"output_tokens"`
+	TotalTokens          int32              `json:"total_tokens"`
+	CacheHitInputTokens  int32              `json:"cache_hit_input_tokens"`
+	CacheMissInputTokens int32              `json:"cache_miss_input_tokens"`
+	UpstreamCost         pgtype.Numeric     `json:"upstream_cost"`
+	InternalCost         pgtype.Numeric     `json:"internal_cost"`
+	Currency             string             `json:"currency"`
+	LatencyMs            int32              `json:"latency_ms"`
+	FirstTokenLatencyMs  *int32             `json:"first_token_latency_ms"`
+	UsageSource          string             `json:"usage_source"`
+	IsEstimated          bool               `json:"is_estimated"`
+	ReconciliationStatus string             `json:"reconciliation_status"`
+	IsStreaming          bool               `json:"is_streaming"`
+	StreamInterrupted    bool               `json:"stream_interrupted"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListUsageEventsFiltered(ctx context.Context, arg ListUsageEventsFilteredParams) ([]ListUsageEventsFilteredRow, error) {
+	rows, err := q.db.Query(ctx, listUsageEventsFiltered,
+		arg.CreatedAt,
+		arg.CreatedAt_2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUsageEventsFilteredRow
+	for rows.Next() {
+		var i ListUsageEventsFilteredRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.UserID,
+			&i.KeyID,
+			&i.ProviderID,
+			&i.ModelID,
+			&i.RequestStatus,
+			&i.ErrorType,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.TotalTokens,
+			&i.CacheHitInputTokens,
+			&i.CacheMissInputTokens,
+			&i.UpstreamCost,
+			&i.InternalCost,
+			&i.Currency,
+			&i.LatencyMs,
+			&i.FirstTokenLatencyMs,
+			&i.UsageSource,
+			&i.IsEstimated,
+			&i.ReconciliationStatus,
+			&i.IsStreaming,
+			&i.StreamInterrupted,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markUsageReconciled = `-- name: MarkUsageReconciled :exec
 UPDATE usage_events
 SET reconciliation_status = $3
@@ -295,4 +423,68 @@ func (q *Queries) UpsertDailyAggregate(ctx context.Context, arg UpsertDailyAggre
 		arg.EstimatedCount,
 	)
 	return err
+}
+
+const usageSummary = `-- name: UsageSummary :one
+SELECT
+    count(*)::bigint AS request_count,
+    count(*) FILTER (WHERE request_status = 'success')::bigint AS success_count,
+    count(*) FILTER (WHERE request_status <> 'success')::bigint AS error_count,
+    coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(total_tokens), 0)::bigint AS total_tokens,
+    coalesce(sum(upstream_cost), 0)::numeric AS upstream_cost,
+    coalesce(sum(internal_cost), 0)::numeric AS internal_cost,
+    count(*) FILTER (WHERE is_estimated = true)::bigint AS estimated_count
+FROM usage_events
+WHERE created_at >= $1 AND created_at < $2
+  AND ($3::uuid IS NULL OR user_id = $3)
+  AND ($4::uuid IS NULL OR key_id = $4)
+  AND ($5::uuid IS NULL OR provider_id = $5)
+  AND ($6::uuid IS NULL OR model_id = $6)
+`
+
+type UsageSummaryParams struct {
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CreatedAt_2 pgtype.Timestamptz `json:"created_at_2"`
+	Column3     pgtype.UUID        `json:"column_3"`
+	Column4     pgtype.UUID        `json:"column_4"`
+	Column5     pgtype.UUID        `json:"column_5"`
+	Column6     pgtype.UUID        `json:"column_6"`
+}
+
+type UsageSummaryRow struct {
+	RequestCount   int64          `json:"request_count"`
+	SuccessCount   int64          `json:"success_count"`
+	ErrorCount     int64          `json:"error_count"`
+	InputTokens    int64          `json:"input_tokens"`
+	OutputTokens   int64          `json:"output_tokens"`
+	TotalTokens    int64          `json:"total_tokens"`
+	UpstreamCost   pgtype.Numeric `json:"upstream_cost"`
+	InternalCost   pgtype.Numeric `json:"internal_cost"`
+	EstimatedCount int64          `json:"estimated_count"`
+}
+
+func (q *Queries) UsageSummary(ctx context.Context, arg UsageSummaryParams) (UsageSummaryRow, error) {
+	row := q.db.QueryRow(ctx, usageSummary,
+		arg.CreatedAt,
+		arg.CreatedAt_2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+	)
+	var i UsageSummaryRow
+	err := row.Scan(
+		&i.RequestCount,
+		&i.SuccessCount,
+		&i.ErrorCount,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.TotalTokens,
+		&i.UpstreamCost,
+		&i.InternalCost,
+		&i.EstimatedCount,
+	)
+	return i, err
 }

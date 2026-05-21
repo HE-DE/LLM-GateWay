@@ -86,6 +86,13 @@ type Department struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type ExportDownloadToken struct {
+	TokenHash    string             `json:"token_hash"`
+	ExportTaskID pgtype.UUID        `json:"export_task_id"`
+	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
 type ExportTask struct {
 	ID            pgtype.UUID        `json:"id"`
 	CreatorID     pgtype.UUID        `json:"creator_id"`
@@ -190,6 +197,16 @@ type Role struct {
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type SystemSetting struct {
+	ConfigKey   string             `json:"config_key"`
+	ConfigValue []byte             `json:"config_value"`
+	Version     int32              `json:"version"`
+	Description string             `json:"description"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type UsageAggregationMark struct {

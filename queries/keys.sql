@@ -26,3 +26,22 @@ SELECT * FROM key_permissions WHERE key_id = $1;
 
 -- name: CreateKeyPermission :one
 INSERT INTO key_permissions (key_id, rpm_limit, tpm_limit, max_concurrent, max_output_tokens, allow_streaming) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+
+-- name: UpdateKeyPermission :one
+UPDATE key_permissions
+SET rpm_limit = $2,
+    tpm_limit = $3,
+    max_concurrent = $4,
+    max_output_tokens = $5,
+    allow_streaming = $6,
+    updated_at = now()
+WHERE key_id = $1
+RETURNING *;
+
+-- name: ReplaceKeyAllowedModels :exec
+DELETE FROM key_allowed_models WHERE key_id = $1;
+
+-- name: AddKeyAllowedModel :exec
+INSERT INTO key_allowed_models (key_id, model_id)
+VALUES ($1, $2)
+ON CONFLICT DO NOTHING;
