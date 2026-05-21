@@ -13,6 +13,7 @@ type Config struct {
 	Gateway   GatewayConfig   `mapstructure:"gateway"`
 	Control   ControlConfig   `mapstructure:"control"`
 	Worker    WorkerConfig    `mapstructure:"worker"`
+	Export    ExportConfig    `mapstructure:"export"`
 	Database  DatabaseConfig  `mapstructure:"database"`
 	Redis     RedisConfig     `mapstructure:"redis"`
 	DeepSeek  DeepSeekConfig  `mapstructure:"deepseek"`
@@ -32,6 +33,12 @@ type ControlConfig struct {
 type WorkerConfig struct {
 	AggregatorInterval     int `mapstructure:"aggregator_interval_sec"`
 	ReconciliationInterval int `mapstructure:"reconciliation_interval_sec"`
+}
+
+type ExportConfig struct {
+	Directory    string `mapstructure:"directory"`
+	MaxRows      int    `mapstructure:"max_rows"`
+	MaxRangeDays int    `mapstructure:"max_range_days"`
 }
 
 type DatabaseConfig struct {
@@ -82,6 +89,9 @@ func Load(path string) (*Config, error) {
 	v.SetDefault("control.port", 10086)
 	v.SetDefault("worker.aggregator_interval_sec", 300)
 	v.SetDefault("worker.reconciliation_interval_sec", 600)
+	v.SetDefault("export.directory", "data/exports")
+	v.SetDefault("export.max_rows", 100000)
+	v.SetDefault("export.max_range_days", 366)
 	v.SetDefault("database.host", "localhost")
 	v.SetDefault("database.port", 5432)
 	v.SetDefault("database.sslmode", "disable")
@@ -97,6 +107,9 @@ func Load(path string) (*Config, error) {
 		"control.jwt_secret",
 		"worker.aggregator_interval_sec",
 		"worker.reconciliation_interval_sec",
+		"export.directory",
+		"export.max_rows",
+		"export.max_range_days",
 		"database.host",
 		"database.port",
 		"database.user",

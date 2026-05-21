@@ -73,6 +73,11 @@ func run() error {
 	budgetHandler := handler.NewBudgetHandler(queryWrapper)
 	usageHandler := handler.NewUsageQueryHandler(rdb, queryWrapper)
 	settingsHandler := handler.NewSettingsHandler(queryWrapper)
+	exportHandler := handler.NewExportHandler(queryWrapper, handler.ExportHandlerConfig{
+		Directory:    cfg.Export.Directory,
+		MaxRows:      cfg.Export.MaxRows,
+		MaxRangeDays: cfg.Export.MaxRangeDays,
+	})
 
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -89,6 +94,9 @@ func run() error {
 	})
 	auditLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
 		LimitPerMinute: 30,
+	})
+	exportCreateLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
+		LimitPerMinute: 10,
 	})
 
 	router.POST("/api/admin/login", loginLimiter.Require("login"), authHandler.Login)
@@ -130,6 +138,11 @@ func run() error {
 		admin.GET("/usage/events", auth.RequireRoles("super_admin", "admin"), usageHandler.Events)
 		admin.GET("/settings", auth.RequireRoles("super_admin", "admin"), settingsHandler.List)
 		admin.PUT("/settings/:key", auth.RequireRoles("super_admin"), settingsHandler.Update)
+		admin.POST("/exports", exportCreateLimiter.Require("export_create"), auth.RequireRoles("super_admin", "admin"), exportHandler.Create)
+		admin.GET("/exports", auth.RequireRoles("super_admin", "admin"), exportHandler.List)
+		admin.GET("/exports/:id", auth.RequireRoles("super_admin", "admin"), exportHandler.Get)
+		admin.POST("/exports/:id/cancel", auth.RequireRoles("super_admin", "admin"), exportHandler.Cancel)
+		admin.GET("/exports/:id/download", auth.RequireRoles("super_admin", "admin"), exportHandler.Download)
 	}
 
 	router.Static("/assets", filepath.Join("web", "dist", "assets"))
