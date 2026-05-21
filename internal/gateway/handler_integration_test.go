@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/company/llm-gateway/internal/gateway/circuitbreaker"
 	"github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/gateway/ratelimit"
+	"github.com/company/llm-gateway/internal/gateway/stats"
 	"github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/provider/deepseek"
 	"github.com/company/llm-gateway/internal/repo"
@@ -91,11 +93,22 @@ func TestStreamingInterrupted(t *testing.T) {
 type gatewayTestContext struct {
 	Repo         *repo.Queries
 	Pool         db.DBTX
+	Redis        *redis.Client
 	Mock         *testutil.DeepSeekMock
 	PlaintextKey string
 }
 
 func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTestContext) {
+	return setupGatewayRouterWithOptions(t, scenario, gatewaySetupOptions{})
+}
+
+type gatewaySetupOptions struct {
+	TokenLimit       int64
+	FailureThreshold int64
+	OpenDuration     time.Duration
+}
+
+func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySetupOptions) (*gin.Engine, gatewayTestContext) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -151,7 +164,10 @@ func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTest
 		Version:          1,
 	})
 	require.NoError(t, err)
-	tokenLimit := int64(1000)
+	tokenLimit := opts.TokenLimit
+	if tokenLimit == 0 {
+		tokenLimit = 1000
+	}
 	_, err = q.CreateBudgetPolicy(context.Background(), db.CreateBudgetPolicyParams{
 		Name:           "key token budget",
 		TargetType:     "key",
@@ -163,6 +179,14 @@ func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTest
 	})
 	require.NoError(t, err)
 
+	failureThreshold := opts.FailureThreshold
+	if failureThreshold == 0 {
+		failureThreshold = 5
+	}
+	openDuration := opts.OpenDuration
+	if openDuration == 0 {
+		openDuration = 30 * time.Second
+	}
 	handler := NewHandler(Dependencies{
 		Store: q,
 		ProviderFactory: func(row db.Provider) ProviderClient {
@@ -171,11 +195,12 @@ func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTest
 		RateLimiter:   ratelimit.NewRuntimeLimiter(containers.Redis),
 		BudgetService: budget.NewRuntimeService(q, containers.Redis),
 		Breaker: circuitbreaker.NewRuntimeBreaker(containers.Redis, q, circuitbreaker.Config{
-			FailureThreshold:  5,
+			FailureThreshold:  failureThreshold,
 			FailureWindow:     30 * time.Second,
-			OpenDuration:      30 * time.Second,
+			OpenDuration:      openDuration,
 			HalfOpenSuccesses: 2,
 		}),
+		StatsWriter:            stats.NewRuntimeWriter(containers.Redis),
 		DefaultMaxOutputTokens: 128,
 	})
 
@@ -186,7 +211,7 @@ func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTest
 	v1.GET("/models", handler.ListModels)
 	v1.POST("/chat/completions", handler.ChatCompletions)
 
-	return router, gatewayTestContext{Repo: q, Pool: containers.Pool, Mock: mock, PlaintextKey: plaintextKey}
+	return router, gatewayTestContext{Repo: q, Pool: containers.Pool, Redis: containers.Redis, Mock: mock, PlaintextKey: plaintextKey}
 }
 
 func performGatewayChat(router http.Handler, key, requestID string, stream bool, cancel ...any) *httptest.ResponseRecorder {

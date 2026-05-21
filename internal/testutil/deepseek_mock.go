@@ -48,6 +48,12 @@ func (m *DeepSeekMock) Calls() int {
 	return m.calls
 }
 
+func (m *DeepSeekMock) ResetCalls() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = 0
+}
+
 func (m *DeepSeekMock) handle(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.calls++
