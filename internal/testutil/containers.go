@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,9 @@ func StartContainers(t *testing.T) *Containers {
 	pool, err := pgxpool.New(ctx, "postgres://test:test@"+pgHost+":"+pgPort.Port()+"/testdb?sslmode=disable")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
+	require.Eventually(t, func() bool {
+		return pool.Ping(ctx) == nil
+	}, 30*time.Second, 100*time.Millisecond)
 
 	redisHost, err := redisContainer.Host(ctx)
 	require.NoError(t, err)
@@ -76,6 +80,9 @@ func StartContainers(t *testing.T) *Containers {
 	require.NoError(t, err)
 	rdb := redis.NewClient(&redis.Options{Addr: redisHost + ":" + redisPort.Port()})
 	t.Cleanup(func() { require.NoError(t, rdb.Close()) })
+	require.Eventually(t, func() bool {
+		return rdb.Ping(ctx).Err() == nil
+	}, 30*time.Second, 100*time.Millisecond)
 
 	return &Containers{Pool: pool, Redis: rdb}
 }
