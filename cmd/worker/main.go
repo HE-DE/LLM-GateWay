@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/company/llm-gateway/internal/gateway/budget"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
+	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/worker"
 )
 
@@ -46,6 +48,9 @@ func run() error {
 	defer rdb.Close()
 
 	aggregator := worker.NewAggregator(pool, 500)
+	queryWrapper := repo.New(pool)
+	budgetService := budget.NewRuntimeService(queryWrapper, rdb)
+	reconciler := worker.NewReconciler(pool, budgetService, 500)
 	slog.Info("worker started, waiting for tasks...")
 
 	quit := make(chan os.Signal, 1)
@@ -65,6 +70,13 @@ func run() error {
 					slog.Error("aggregator failed", "error", err)
 				} else {
 					slog.Info("aggregator completed", "processed", processed)
+				}
+			})
+			runWithRedisLock(context.Background(), rdb, "worker:lock:reconciliation", time.Minute, func(ctx context.Context) {
+				if processed, err := reconciler.RunOnce(ctx, time.Now().Add(-24*time.Hour), time.Now().Add(time.Minute)); err != nil {
+					slog.Error("reconciliation failed", "error", err)
+				} else {
+					slog.Info("reconciliation completed", "processed", processed)
 				}
 			})
 		}
