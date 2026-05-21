@@ -12,6 +12,12 @@ SELECT * FROM models WHERE id = $1;
 -- name: ListEnabledModels :many
 SELECT * FROM models WHERE is_enabled = true ORDER BY platform_name ASC;
 
+-- name: ListDisabledModels :many
+SELECT * FROM models WHERE is_enabled = false ORDER BY platform_name ASC;
+
+-- name: ListModels :many
+SELECT * FROM models ORDER BY platform_name ASC;
+
 -- name: UpdateModel :one
 UPDATE models
 SET provider_id = $2,

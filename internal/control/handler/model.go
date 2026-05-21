@@ -28,7 +28,22 @@ func NewModelHandler(r *repo.Queries) *ModelHandler {
 }
 
 func (h *ModelHandler) List(c *gin.Context) {
-	rows, err := h.repo.ListEnabledModels(c.Request.Context())
+	enabled := c.DefaultQuery("enabled", "true")
+	var (
+		rows []db.Model
+		err  error
+	)
+	switch enabled {
+	case "true", "":
+		rows, err = h.repo.ListEnabledModels(c.Request.Context())
+	case "false":
+		rows, err = h.repo.ListDisabledModels(c.Request.Context())
+	case "all":
+		rows, err = h.repo.ListModels(c.Request.Context())
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid enabled filter"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return

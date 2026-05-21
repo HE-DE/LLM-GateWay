@@ -134,12 +134,80 @@ func (q *Queries) ListAllowedModelsForKey(ctx context.Context, keyID pgtype.UUID
 	return items, nil
 }
 
+const listDisabledModels = `-- name: ListDisabledModels :many
+SELECT id, provider_id, platform_name, upstream_name, is_enabled, max_context_tokens, max_output_tokens, created_at, updated_at FROM models WHERE is_enabled = false ORDER BY platform_name ASC
+`
+
+func (q *Queries) ListDisabledModels(ctx context.Context) ([]Model, error) {
+	rows, err := q.db.Query(ctx, listDisabledModels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Model
+	for rows.Next() {
+		var i Model
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.PlatformName,
+			&i.UpstreamName,
+			&i.IsEnabled,
+			&i.MaxContextTokens,
+			&i.MaxOutputTokens,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnabledModels = `-- name: ListEnabledModels :many
 SELECT id, provider_id, platform_name, upstream_name, is_enabled, max_context_tokens, max_output_tokens, created_at, updated_at FROM models WHERE is_enabled = true ORDER BY platform_name ASC
 `
 
 func (q *Queries) ListEnabledModels(ctx context.Context) ([]Model, error) {
 	rows, err := q.db.Query(ctx, listEnabledModels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Model
+	for rows.Next() {
+		var i Model
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.PlatformName,
+			&i.UpstreamName,
+			&i.IsEnabled,
+			&i.MaxContextTokens,
+			&i.MaxOutputTokens,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModels = `-- name: ListModels :many
+SELECT id, provider_id, platform_name, upstream_name, is_enabled, max_context_tokens, max_output_tokens, created_at, updated_at FROM models ORDER BY platform_name ASC
+`
+
+func (q *Queries) ListModels(ctx context.Context) ([]Model, error) {
+	rows, err := q.db.Query(ctx, listModels)
 	if err != nil {
 		return nil, err
 	}

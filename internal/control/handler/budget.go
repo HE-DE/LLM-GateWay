@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/company/llm-gateway/internal/db"
@@ -26,12 +29,36 @@ type budgetRequest struct {
 	IsActive       bool   `json:"is_active"`
 }
 
+type budgetUpdateRequest struct {
+	IsActive *bool `json:"is_active" binding:"required"`
+}
+
 func NewBudgetHandler(r *repo.Queries) *BudgetHandler {
 	return &BudgetHandler{repo: r}
 }
 
 func (h *BudgetHandler) List(c *gin.Context) {
-	rows, err := h.repo.ListBudgetPolicies(c.Request.Context(), db.ListBudgetPoliciesParams{Limit: 100})
+	params := db.ListBudgetPoliciesFilteredParams{Limit: 100}
+	if targetType := c.Query("target_type"); targetType != "" {
+		params.TargetType = &targetType
+	}
+	if rawTargetID := c.Query("target_id"); rawTargetID != "" {
+		targetID, err := uuid.Parse(rawTargetID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target_id"})
+			return
+		}
+		params.TargetID = repo.ToPgUUID(targetID)
+	}
+	if rawActive := c.Query("is_active"); rawActive != "" {
+		isActive, err := strconv.ParseBool(rawActive)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid is_active"})
+			return
+		}
+		params.IsActive = &isActive
+	}
+	rows, err := h.repo.ListBudgetPoliciesFiltered(c.Request.Context(), params)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
@@ -53,12 +80,17 @@ func (h *BudgetHandler) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
+	limitCurrency, err := parseNonNegativeNumeric(req.LimitCurrency)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid limit_currency"})
+		return
+	}
 	row, err := h.repo.CreateBudgetPolicy(c.Request.Context(), db.CreateBudgetPolicyParams{
 		Name:           req.Name,
 		TargetType:     req.TargetType,
 		TargetID:       targetID,
 		BudgetType:     req.BudgetType,
-		LimitCurrency:  parseNumeric(req.LimitCurrency),
+		LimitCurrency:  limitCurrency,
 		LimitTokens:    req.LimitTokens,
 		ActionOnExceed: defaultString(req.ActionOnExceed, "block"),
 		IsActive:       req.IsActive,
@@ -76,29 +108,39 @@ func (h *BudgetHandler) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req budgetRequest
+	var req budgetUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.repo.UpdateBudgetPolicyActive(c.Request.Context(), db.UpdateBudgetPolicyActiveParams{
+	row, err := h.repo.UpdateBudgetPolicyActive(c.Request.Context(), db.UpdateBudgetPolicyActiveParams{
 		ID:       repo.ToPgUUID(id),
-		IsActive: req.IsActive,
-	}); err != nil {
+		IsActive: *req.IsActive,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 	auditFromRequest(c, h.repo, "budget.update", "budget_policy", id)
-	c.JSON(http.StatusOK, gin.H{"id": id.String(), "is_active": req.IsActive})
+	c.JSON(http.StatusOK, budgetResponse(row))
 }
 
 func budgetResponse(row db.BudgetPolicy) gin.H {
+	var targetID any
+	if row.TargetID.Valid {
+		targetID = repo.ToUUID(row.TargetID).String()
+	}
 	return gin.H{
 		"id":               repo.ToUUID(row.ID).String(),
 		"name":             row.Name,
 		"target_type":      row.TargetType,
-		"target_id":        repo.ToUUID(row.TargetID).String(),
+		"target_id":        targetID,
 		"budget_type":      row.BudgetType,
+		"limit_currency":   row.LimitCurrency,
 		"limit_tokens":     row.LimitTokens,
 		"action_on_exceed": row.ActionOnExceed,
 		"is_active":        row.IsActive,

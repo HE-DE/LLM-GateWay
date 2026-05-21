@@ -17,7 +17,7 @@ type providerRequest struct {
 	Name            string `json:"name" binding:"required"`
 	ProviderType    string `json:"provider_type" binding:"required"`
 	BaseURL         string `json:"base_url" binding:"required"`
-	APIKeyEncrypted string `json:"api_key_encrypted" binding:"required"`
+	APIKeyEncrypted string `json:"api_key_encrypted"`
 	IsEnabled       bool   `json:"is_enabled"`
 	CircuitState    string `json:"circuit_state"`
 }
@@ -43,6 +43,10 @@ func (h *ProviderHandler) Create(c *gin.Context) {
 	var req providerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.APIKeyEncrypted == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "api_key_encrypted is required"})
 		return
 	}
 	row, err := h.repo.CreateProvider(c.Request.Context(), db.CreateProviderParams{
@@ -71,12 +75,21 @@ func (h *ProviderHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	apiKeyEncrypted := req.APIKeyEncrypted
+	if apiKeyEncrypted == "" {
+		existing, err := h.repo.GetProviderByID(c.Request.Context(), repo.ToPgUUID(id))
+		if err != nil {
+			writeDBReadError(c, err)
+			return
+		}
+		apiKeyEncrypted = existing.ApiKeyEncrypted
+	}
 	row, err := h.repo.UpdateProvider(c.Request.Context(), db.UpdateProviderParams{
 		ID:              repo.ToPgUUID(id),
 		Name:            req.Name,
 		ProviderType:    req.ProviderType,
 		BaseUrl:         req.BaseURL,
-		ApiKeyEncrypted: req.APIKeyEncrypted,
+		ApiKeyEncrypted: apiKeyEncrypted,
 		IsEnabled:       req.IsEnabled,
 		CircuitState:    defaultString(req.CircuitState, "closed"),
 	})
@@ -94,6 +107,7 @@ func providerResponse(row db.Provider) gin.H {
 		"name":          row.Name,
 		"provider_type": row.ProviderType,
 		"base_url":      row.BaseUrl,
+		"has_api_key":   row.ApiKeyEncrypted != "",
 		"is_enabled":    row.IsEnabled,
 		"circuit_state": row.CircuitState,
 		"created_at":    row.CreatedAt.Time,

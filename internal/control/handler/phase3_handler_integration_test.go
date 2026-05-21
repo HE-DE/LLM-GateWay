@@ -276,6 +276,232 @@ func TestPhase3ManagementUsersAndKeys(t *testing.T) {
 	}
 }
 
+func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
+	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
+	testutil.SeedUser(t, q.Queries, "root-phase3-management-apis", "password123", "super_admin")
+	token := loginSettingsIntegration(t, router, "root-phase3-management-apis", "password123")
+
+	provider := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/providers", token, gin.H{
+		"name":              "phase3-provider",
+		"provider_type":     "deepseek",
+		"base_url":          "https://deepseek.example",
+		"api_key_encrypted": "encrypted-provider-secret",
+		"is_enabled":        true,
+		"circuit_state":     "closed",
+	})
+	require.Equal(t, http.StatusCreated, provider.Code, provider.Body.String())
+	require.NotContains(t, provider.Body.String(), "api_key_encrypted")
+	require.NotContains(t, provider.Body.String(), "encrypted-provider-secret")
+	var providerBody map[string]any
+	require.NoError(t, json.Unmarshal(provider.Body.Bytes(), &providerBody))
+	assert.Equal(t, true, providerBody["has_api_key"])
+	providerID := providerBody["id"].(string)
+
+	updateProvider := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/providers/"+providerID, token, gin.H{
+		"name":          "phase3-provider-renamed",
+		"provider_type": "deepseek",
+		"base_url":      "https://deepseek-renamed.example",
+		"is_enabled":    false,
+		"circuit_state": "open",
+	})
+	require.Equal(t, http.StatusOK, updateProvider.Code, updateProvider.Body.String())
+	require.NotContains(t, updateProvider.Body.String(), "api_key_encrypted")
+	require.NotContains(t, updateProvider.Body.String(), "encrypted-provider-secret")
+	storedProvider, err := q.GetProviderByID(context.Background(), repo.ToPgUUID(uuid.MustParse(providerID)))
+	require.NoError(t, err)
+	assert.Equal(t, "encrypted-provider-secret", storedProvider.ApiKeyEncrypted)
+
+	updateProviderEmptySecret := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/providers/"+providerID, token, gin.H{
+		"name":              "phase3-provider-empty-secret",
+		"provider_type":     "deepseek",
+		"base_url":          "https://deepseek-renamed.example",
+		"api_key_encrypted": "",
+		"is_enabled":        false,
+		"circuit_state":     "open",
+	})
+	require.Equal(t, http.StatusOK, updateProviderEmptySecret.Code, updateProviderEmptySecret.Body.String())
+	storedProvider, err = q.GetProviderByID(context.Background(), repo.ToPgUUID(uuid.MustParse(providerID)))
+	require.NoError(t, err)
+	assert.Equal(t, "encrypted-provider-secret", storedProvider.ApiKeyEncrypted)
+
+	listProviders := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/providers", token, nil)
+	require.Equal(t, http.StatusOK, listProviders.Code, listProviders.Body.String())
+	require.NotContains(t, listProviders.Body.String(), "api_key_encrypted")
+	require.NotContains(t, listProviders.Body.String(), "encrypted-provider-secret")
+
+	enabledModel := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/models", token, gin.H{
+		"provider_id":        providerID,
+		"platform_name":      "phase3-enabled-model",
+		"upstream_name":      "deepseek-chat",
+		"is_enabled":         true,
+		"max_context_tokens": 4096,
+		"max_output_tokens":  1024,
+	})
+	require.Equal(t, http.StatusCreated, enabledModel.Code, enabledModel.Body.String())
+	var enabledModelBody map[string]any
+	require.NoError(t, json.Unmarshal(enabledModel.Body.Bytes(), &enabledModelBody))
+	modelID := enabledModelBody["id"].(string)
+
+	disabledModel := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/models", token, gin.H{
+		"provider_id":        providerID,
+		"platform_name":      "phase3-disabled-model-api",
+		"upstream_name":      "deepseek-chat",
+		"is_enabled":         false,
+		"max_context_tokens": 4096,
+		"max_output_tokens":  1024,
+	})
+	require.Equal(t, http.StatusCreated, disabledModel.Code, disabledModel.Body.String())
+
+	listDisabledModels := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/models?enabled=false", token, nil)
+	require.Equal(t, http.StatusOK, listDisabledModels.Code, listDisabledModels.Body.String())
+	assert.Contains(t, listDisabledModels.Body.String(), "phase3-disabled-model-api")
+	assert.NotContains(t, listDisabledModels.Body.String(), "phase3-enabled-model")
+
+	listAllModels := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/models?enabled=all", token, nil)
+	require.Equal(t, http.StatusOK, listAllModels.Code, listAllModels.Body.String())
+	assert.Contains(t, listAllModels.Body.String(), "phase3-enabled-model")
+	assert.Contains(t, listAllModels.Body.String(), "phase3-disabled-model-api")
+
+	invalidPrice := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/prices", token, gin.H{
+		"model_id":            modelID,
+		"input_price_per_1k":  "invalid",
+		"output_price_per_1k": "0.002",
+		"currency":            "CNY",
+		"effective_from":      "2026-05-20T00:00:00Z",
+		"version":             1,
+	})
+	require.Equal(t, http.StatusBadRequest, invalidPrice.Code, invalidPrice.Body.String())
+
+	negativePrice := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/prices", token, gin.H{
+		"model_id":            modelID,
+		"input_price_per_1k":  "-0.001",
+		"output_price_per_1k": "0.002",
+		"currency":            "CNY",
+		"effective_from":      "2026-05-20T00:00:00Z",
+		"version":             1,
+	})
+	require.Equal(t, http.StatusBadRequest, negativePrice.Code, negativePrice.Body.String())
+
+	firstPrice := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/prices", token, gin.H{
+		"model_id":            modelID,
+		"input_price_per_1k":  "0.001",
+		"output_price_per_1k": "0.002",
+		"currency":            "CNY",
+		"effective_from":      "2026-05-21T00:00:00Z",
+		"version":             1,
+	})
+	require.Equal(t, http.StatusCreated, firstPrice.Code, firstPrice.Body.String())
+	var firstPriceBody map[string]any
+	require.NoError(t, json.Unmarshal(firstPrice.Body.Bytes(), &firstPriceBody))
+	firstPriceID := uuid.MustParse(firstPriceBody["id"].(string))
+	assert.Contains(t, firstPriceBody, "cache_miss_price_per_1k")
+	assert.Equal(t, "2026-05-21T00:00:00Z", firstPriceBody["effective_from"])
+	assert.Nil(t, firstPriceBody["effective_until"])
+
+	secondPrice := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/prices", token, gin.H{
+		"model_id":            modelID,
+		"input_price_per_1k":  "0.003",
+		"output_price_per_1k": "0.004",
+		"currency":            "CNY",
+		"effective_from":      "2026-06-01T00:00:00Z",
+		"version":             2,
+		"close_previous":      true,
+	})
+	require.Equal(t, http.StatusCreated, secondPrice.Code, secondPrice.Body.String())
+	var closedUntil time.Time
+	err = rawDB.QueryRow(context.Background(), `SELECT effective_until FROM model_prices WHERE id = $1`, repo.ToPgUUID(firstPriceID)).Scan(&closedUntil)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), closedUntil.UTC())
+
+	overlappingPrice := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/prices", token, gin.H{
+		"model_id":            modelID,
+		"input_price_per_1k":  "0.005",
+		"output_price_per_1k": "0.006",
+		"currency":            "CNY",
+		"effective_from":      "2026-05-25T00:00:00Z",
+		"effective_until":     "2026-06-10T00:00:00Z",
+		"version":             3,
+		"close_previous":      true,
+	})
+	require.Equal(t, http.StatusBadRequest, overlappingPrice.Code, overlappingPrice.Body.String())
+
+	listModelPrices := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/prices?model_id="+modelID, token, nil)
+	require.Equal(t, http.StatusOK, listModelPrices.Code, listModelPrices.Body.String())
+	assert.Contains(t, listModelPrices.Body.String(), modelID)
+	assert.Contains(t, listModelPrices.Body.String(), "effective_from")
+	assert.Contains(t, listModelPrices.Body.String(), "effective_until")
+
+	invalidBudgetCurrency := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/budgets", token, gin.H{
+		"name":             "phase3-invalid-budget-currency",
+		"target_type":      "global",
+		"budget_type":      "daily",
+		"limit_currency":   "invalid",
+		"action_on_exceed": "block",
+		"is_active":        true,
+	})
+	require.Equal(t, http.StatusBadRequest, invalidBudgetCurrency.Code, invalidBudgetCurrency.Body.String())
+
+	negativeBudgetCurrency := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/budgets", token, gin.H{
+		"name":             "phase3-negative-budget-currency",
+		"target_type":      "global",
+		"budget_type":      "daily",
+		"limit_currency":   "-1",
+		"action_on_exceed": "block",
+		"is_active":        true,
+	})
+	require.Equal(t, http.StatusBadRequest, negativeBudgetCurrency.Code, negativeBudgetCurrency.Body.String())
+
+	globalBudget := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/budgets", token, gin.H{
+		"name":             "phase3-global-budget",
+		"target_type":      "global",
+		"budget_type":      "daily",
+		"limit_currency":   "10.50",
+		"action_on_exceed": "block",
+		"is_active":        true,
+	})
+	require.Equal(t, http.StatusCreated, globalBudget.Code, globalBudget.Body.String())
+	var globalBudgetBody map[string]any
+	require.NoError(t, json.Unmarshal(globalBudget.Body.Bytes(), &globalBudgetBody))
+	assert.Nil(t, globalBudgetBody["target_id"])
+	assert.Contains(t, globalBudgetBody, "limit_currency")
+
+	limitTokens := int64(1000)
+	budget := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/budgets", token, gin.H{
+		"name":             "phase3-model-budget",
+		"target_type":      "model",
+		"target_id":        modelID,
+		"budget_type":      "daily",
+		"limit_tokens":     limitTokens,
+		"action_on_exceed": "block",
+		"is_active":        true,
+	})
+	require.Equal(t, http.StatusCreated, budget.Code, budget.Body.String())
+	var budgetBody map[string]any
+	require.NoError(t, json.Unmarshal(budget.Body.Bytes(), &budgetBody))
+	budgetID := budgetBody["id"].(string)
+
+	updateBudget := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/budgets/"+budgetID, token, gin.H{
+		"is_active":    false,
+		"limit_tokens": int64(2000),
+	})
+	require.Equal(t, http.StatusOK, updateBudget.Code, updateBudget.Body.String())
+	var storedLimitTokens int64
+	var storedBudgetActive bool
+	err = rawDB.QueryRow(context.Background(), `SELECT limit_tokens, is_active FROM budget_policies WHERE id = $1`, repo.ToPgUUID(uuid.MustParse(budgetID))).Scan(&storedLimitTokens, &storedBudgetActive)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1000), storedLimitTokens)
+	assert.False(t, storedBudgetActive)
+
+	updateMissingBudget := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/budgets/"+uuid.NewString(), token, gin.H{
+		"is_active": false,
+	})
+	require.Equal(t, http.StatusNotFound, updateMissingBudget.Code, updateMissingBudget.Body.String())
+
+	filterBudgets := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/budgets?target_type=model&target_id="+modelID+"&is_active=false", token, nil)
+	require.Equal(t, http.StatusOK, filterBudgets.Code, filterBudgets.Body.String())
+	assert.Contains(t, filterBudgets.Body.String(), "phase3-model-budget")
+}
+
 func TestPhase3ManagementPreInvalidationFailurePreventsMutation(t *testing.T) {
 	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
 	testutil.SeedUser(t, q.Queries, "root-phase3-cache", "password123", "super_admin")
@@ -371,6 +597,10 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 	invalidator := &fakeKeyCacheInvalidator{}
 	keyHandler := NewKeyHandler(q, invalidator)
 	auditHandler := NewAuditHandler(q)
+	providerHandler := NewProviderHandler(q)
+	modelHandler := NewModelHandler(q)
+	priceHandler := NewPriceHandler(q)
+	budgetHandler := NewBudgetHandler(q)
 
 	router := gin.New()
 	router.POST("/api/admin/login", authHandler.Login)
@@ -388,6 +618,17 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 		admin.POST("/keys/:id/disable", auth.RequireRoles("super_admin", "admin"), keyHandler.Disable)
 		admin.POST("/keys/:id/revoke", auth.RequireRoles("super_admin", "admin"), keyHandler.Revoke)
 		admin.GET("/audit", auth.RequireRoles("super_admin", "admin"), auditHandler.List)
+		admin.GET("/providers", auth.RequireRoles("super_admin", "admin"), providerHandler.List)
+		admin.POST("/providers", auth.RequireRoles("super_admin", "admin"), providerHandler.Create)
+		admin.PUT("/providers/:id", auth.RequireRoles("super_admin", "admin"), providerHandler.Update)
+		admin.GET("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.List)
+		admin.POST("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.Create)
+		admin.PUT("/models/:id", auth.RequireRoles("super_admin", "admin"), modelHandler.Update)
+		admin.GET("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.List)
+		admin.POST("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.Create)
+		admin.GET("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.List)
+		admin.POST("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.Create)
+		admin.PUT("/budgets/:id", auth.RequireRoles("super_admin", "admin"), budgetHandler.Update)
 	}
 
 	return router, q, phase3ManagementDB{settingsIntegrationDB: containers.Pool, invalidator: invalidator}, jwtMgr

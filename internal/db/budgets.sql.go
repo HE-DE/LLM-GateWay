@@ -150,9 +150,65 @@ func (q *Queries) ListBudgetPolicies(ctx context.Context, arg ListBudgetPolicies
 	return items, nil
 }
 
-const updateBudgetPolicyActive = `-- name: UpdateBudgetPolicyActive :exec
+const listBudgetPoliciesFiltered = `-- name: ListBudgetPoliciesFiltered :many
+SELECT id, name, target_type, target_id, budget_type, limit_currency, limit_tokens, action_on_exceed, is_active, created_at, updated_at FROM budget_policies
+WHERE ($3::text IS NULL OR target_type = $3::text)
+  AND ($4::uuid IS NULL OR target_id = $4::uuid)
+  AND ($5::boolean IS NULL OR is_active = $5::boolean)
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListBudgetPoliciesFilteredParams struct {
+	Limit      int32       `json:"limit"`
+	Offset     int32       `json:"offset"`
+	TargetType *string     `json:"target_type"`
+	TargetID   pgtype.UUID `json:"target_id"`
+	IsActive   *bool       `json:"is_active"`
+}
+
+func (q *Queries) ListBudgetPoliciesFiltered(ctx context.Context, arg ListBudgetPoliciesFilteredParams) ([]BudgetPolicy, error) {
+	rows, err := q.db.Query(ctx, listBudgetPoliciesFiltered,
+		arg.Limit,
+		arg.Offset,
+		arg.TargetType,
+		arg.TargetID,
+		arg.IsActive,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BudgetPolicy
+	for rows.Next() {
+		var i BudgetPolicy
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.TargetType,
+			&i.TargetID,
+			&i.BudgetType,
+			&i.LimitCurrency,
+			&i.LimitTokens,
+			&i.ActionOnExceed,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateBudgetPolicyActive = `-- name: UpdateBudgetPolicyActive :one
 UPDATE budget_policies SET is_active = $2, updated_at = now()
 WHERE id = $1
+RETURNING id, name, target_type, target_id, budget_type, limit_currency, limit_tokens, action_on_exceed, is_active, created_at, updated_at
 `
 
 type UpdateBudgetPolicyActiveParams struct {
@@ -160,7 +216,21 @@ type UpdateBudgetPolicyActiveParams struct {
 	IsActive bool        `json:"is_active"`
 }
 
-func (q *Queries) UpdateBudgetPolicyActive(ctx context.Context, arg UpdateBudgetPolicyActiveParams) error {
-	_, err := q.db.Exec(ctx, updateBudgetPolicyActive, arg.ID, arg.IsActive)
-	return err
+func (q *Queries) UpdateBudgetPolicyActive(ctx context.Context, arg UpdateBudgetPolicyActiveParams) (BudgetPolicy, error) {
+	row := q.db.QueryRow(ctx, updateBudgetPolicyActive, arg.ID, arg.IsActive)
+	var i BudgetPolicy
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.TargetType,
+		&i.TargetID,
+		&i.BudgetType,
+		&i.LimitCurrency,
+		&i.LimitTokens,
+		&i.ActionOnExceed,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

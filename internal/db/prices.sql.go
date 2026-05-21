@@ -11,6 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const closeActiveModelPrices = `-- name: CloseActiveModelPrices :exec
+UPDATE model_prices
+SET effective_until = $2
+WHERE model_id = $1
+  AND effective_from < $2
+  AND (effective_until IS NULL OR effective_until > $2)
+`
+
+type CloseActiveModelPricesParams struct {
+	ModelID        pgtype.UUID        `json:"model_id"`
+	EffectiveUntil pgtype.Timestamptz `json:"effective_until"`
+}
+
+func (q *Queries) CloseActiveModelPrices(ctx context.Context, arg CloseActiveModelPricesParams) error {
+	_, err := q.db.Exec(ctx, closeActiveModelPrices, arg.ModelID, arg.EffectiveUntil)
+	return err
+}
+
+const countOverlappingModelPrices = `-- name: CountOverlappingModelPrices :one
+SELECT count(*) FROM model_prices
+WHERE model_id = $1
+  AND effective_from < COALESCE($2::timestamptz, 'infinity'::timestamptz)
+  AND COALESCE(effective_until, 'infinity'::timestamptz) > $3
+`
+
+type CountOverlappingModelPricesParams struct {
+	ModelID           pgtype.UUID        `json:"model_id"`
+	NewEffectiveUntil pgtype.Timestamptz `json:"new_effective_until"`
+	NewEffectiveFrom  pgtype.Timestamptz `json:"new_effective_from"`
+}
+
+func (q *Queries) CountOverlappingModelPrices(ctx context.Context, arg CountOverlappingModelPricesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOverlappingModelPrices, arg.ModelID, arg.NewEffectiveUntil, arg.NewEffectiveFrom)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createModelPrice = `-- name: CreateModelPrice :one
 INSERT INTO model_prices (
     model_id, input_price_per_1k, output_price_per_1k,
@@ -106,6 +144,51 @@ type ListModelPricesParams struct {
 
 func (q *Queries) ListModelPrices(ctx context.Context, arg ListModelPricesParams) ([]ModelPrice, error) {
 	rows, err := q.db.Query(ctx, listModelPrices, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ModelPrice
+	for rows.Next() {
+		var i ModelPrice
+		if err := rows.Scan(
+			&i.ID,
+			&i.ModelID,
+			&i.InputPricePer1k,
+			&i.OutputPricePer1k,
+			&i.CacheHitPricePer1k,
+			&i.CacheMissPricePer1k,
+			&i.Currency,
+			&i.EffectiveFrom,
+			&i.EffectiveUntil,
+			&i.Version,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelPricesByModel = `-- name: ListModelPricesByModel :many
+SELECT id, model_id, input_price_per_1k, output_price_per_1k, cache_hit_price_per_1k, cache_miss_price_per_1k, currency, effective_from, effective_until, version, created_at FROM model_prices
+WHERE model_id = $1
+ORDER BY created_at DESC
+LIMIT $2 OFFSET $3
+`
+
+type ListModelPricesByModelParams struct {
+	ModelID pgtype.UUID `json:"model_id"`
+	Limit   int32       `json:"limit"`
+	Offset  int32       `json:"offset"`
+}
+
+func (q *Queries) ListModelPricesByModel(ctx context.Context, arg ListModelPricesByModelParams) ([]ModelPrice, error) {
+	rows, err := q.db.Query(ctx, listModelPricesByModel, arg.ModelID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
