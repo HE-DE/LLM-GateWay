@@ -14,9 +14,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/company/llm-gateway/internal/db"
+	"github.com/company/llm-gateway/internal/gateway"
+	"github.com/company/llm-gateway/internal/gateway/budget"
+	"github.com/company/llm-gateway/internal/gateway/circuitbreaker"
+	"github.com/company/llm-gateway/internal/gateway/middleware"
+	"github.com/company/llm-gateway/internal/gateway/ratelimit"
 	"github.com/company/llm-gateway/internal/pkg/config"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
+	"github.com/company/llm-gateway/internal/provider/deepseek"
+	"github.com/company/llm-gateway/internal/repo"
 )
 
 func main() {
@@ -47,10 +55,27 @@ func run() error {
 	})
 	defer rdb.Close()
 
+	queryWrapper := repo.New(pool)
+	gatewayHandler := gateway.NewHandler(gateway.Dependencies{
+		Store: queryWrapper,
+		ProviderFactory: func(row db.Provider) gateway.ProviderClient {
+			return deepseek.NewClient(row.BaseUrl, row.ApiKeyEncrypted, time.Duration(cfg.DeepSeek.Timeout)*time.Second)
+		},
+		RateLimiter:            ratelimit.NewRuntimeLimiter(rdb),
+		BudgetService:          budget.NewRuntimeService(queryWrapper, rdb),
+		Breaker:                circuitbreaker.NewRuntimeBreaker(rdb, queryWrapper, circuitbreaker.Config{}),
+		DefaultMaxOutputTokens: 1024,
+	})
+
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.GET("/health", server.HealthHandler())
 	router.GET("/ready", server.ReadyHandler(pool, rdb))
+	v1 := router.Group("/v1")
+	v1.Use(middleware.RequestID())
+	v1.Use(middleware.KeyAuth(queryWrapper, middleware.NewRedisKeyAuthCache(rdb)))
+	v1.GET("/models", gatewayHandler.ListModels)
+	v1.POST("/chat/completions", gatewayHandler.ChatCompletions)
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Gateway.Port),
