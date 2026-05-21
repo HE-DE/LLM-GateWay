@@ -18,3 +18,15 @@ SELECT * FROM providers ORDER BY created_at DESC LIMIT $1 OFFSET $2;
 -- name: UpdateProviderCircuitState :exec
 UPDATE providers SET circuit_state = $2, updated_at = now()
 WHERE id = $1;
+
+-- name: UpdateProvider :one
+UPDATE providers
+SET name = $2,
+    provider_type = $3,
+    base_url = $4,
+    api_key_encrypted = $5,
+    is_enabled = $6,
+    circuit_state = $7,
+    updated_at = now()
+WHERE id = $1
+RETURNING *;

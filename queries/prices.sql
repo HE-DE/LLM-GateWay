@@ -14,3 +14,6 @@ WHERE model_id = $1
   AND (effective_until IS NULL OR effective_until > $2)
 ORDER BY effective_from DESC, version DESC
 LIMIT 1;
+
+-- name: ListModelPrices :many
+SELECT * FROM model_prices ORDER BY created_at DESC LIMIT $1 OFFSET $2;

@@ -12,6 +12,17 @@ SELECT * FROM models WHERE id = $1;
 -- name: ListEnabledModels :many
 SELECT * FROM models WHERE is_enabled = true ORDER BY platform_name ASC;
 
+-- name: UpdateModel :one
+UPDATE models
+SET provider_id = $2,
+    upstream_name = $3,
+    is_enabled = $4,
+    max_context_tokens = $5,
+    max_output_tokens = $6,
+    updated_at = now()
+WHERE id = $1
+RETURNING *;
+
 -- name: ListAllowedModelsForKey :many
 SELECT m.*
 FROM models m

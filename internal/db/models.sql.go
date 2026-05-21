@@ -167,3 +167,48 @@ func (q *Queries) ListEnabledModels(ctx context.Context) ([]Model, error) {
 	}
 	return items, nil
 }
+
+const updateModel = `-- name: UpdateModel :one
+UPDATE models
+SET provider_id = $2,
+    upstream_name = $3,
+    is_enabled = $4,
+    max_context_tokens = $5,
+    max_output_tokens = $6,
+    updated_at = now()
+WHERE id = $1
+RETURNING id, provider_id, platform_name, upstream_name, is_enabled, max_context_tokens, max_output_tokens, created_at, updated_at
+`
+
+type UpdateModelParams struct {
+	ID               pgtype.UUID `json:"id"`
+	ProviderID       pgtype.UUID `json:"provider_id"`
+	UpstreamName     string      `json:"upstream_name"`
+	IsEnabled        bool        `json:"is_enabled"`
+	MaxContextTokens int32       `json:"max_context_tokens"`
+	MaxOutputTokens  int32       `json:"max_output_tokens"`
+}
+
+func (q *Queries) UpdateModel(ctx context.Context, arg UpdateModelParams) (Model, error) {
+	row := q.db.QueryRow(ctx, updateModel,
+		arg.ID,
+		arg.ProviderID,
+		arg.UpstreamName,
+		arg.IsEnabled,
+		arg.MaxContextTokens,
+		arg.MaxOutputTokens,
+	)
+	var i Model
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.PlatformName,
+		&i.UpstreamName,
+		&i.IsEnabled,
+		&i.MaxContextTokens,
+		&i.MaxOutputTokens,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}

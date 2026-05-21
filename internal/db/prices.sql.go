@@ -94,3 +94,44 @@ func (q *Queries) GetActiveModelPrice(ctx context.Context, arg GetActiveModelPri
 	)
 	return i, err
 }
+
+const listModelPrices = `-- name: ListModelPrices :many
+SELECT id, model_id, input_price_per_1k, output_price_per_1k, cache_hit_price_per_1k, cache_miss_price_per_1k, currency, effective_from, effective_until, version, created_at FROM model_prices ORDER BY created_at DESC LIMIT $1 OFFSET $2
+`
+
+type ListModelPricesParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+func (q *Queries) ListModelPrices(ctx context.Context, arg ListModelPricesParams) ([]ModelPrice, error) {
+	rows, err := q.db.Query(ctx, listModelPrices, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ModelPrice
+	for rows.Next() {
+		var i ModelPrice
+		if err := rows.Scan(
+			&i.ID,
+			&i.ModelID,
+			&i.InputPricePer1k,
+			&i.OutputPricePer1k,
+			&i.CacheHitPricePer1k,
+			&i.CacheMissPricePer1k,
+			&i.Currency,
+			&i.EffectiveFrom,
+			&i.EffectiveUntil,
+			&i.Version,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

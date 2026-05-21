@@ -134,6 +134,54 @@ func (q *Queries) ListProviders(ctx context.Context, arg ListProvidersParams) ([
 	return items, nil
 }
 
+const updateProvider = `-- name: UpdateProvider :one
+UPDATE providers
+SET name = $2,
+    provider_type = $3,
+    base_url = $4,
+    api_key_encrypted = $5,
+    is_enabled = $6,
+    circuit_state = $7,
+    updated_at = now()
+WHERE id = $1
+RETURNING id, name, provider_type, base_url, api_key_encrypted, is_enabled, circuit_state, created_at, updated_at
+`
+
+type UpdateProviderParams struct {
+	ID              pgtype.UUID `json:"id"`
+	Name            string      `json:"name"`
+	ProviderType    string      `json:"provider_type"`
+	BaseUrl         string      `json:"base_url"`
+	ApiKeyEncrypted string      `json:"api_key_encrypted"`
+	IsEnabled       bool        `json:"is_enabled"`
+	CircuitState    string      `json:"circuit_state"`
+}
+
+func (q *Queries) UpdateProvider(ctx context.Context, arg UpdateProviderParams) (Provider, error) {
+	row := q.db.QueryRow(ctx, updateProvider,
+		arg.ID,
+		arg.Name,
+		arg.ProviderType,
+		arg.BaseUrl,
+		arg.ApiKeyEncrypted,
+		arg.IsEnabled,
+		arg.CircuitState,
+	)
+	var i Provider
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ProviderType,
+		&i.BaseUrl,
+		&i.ApiKeyEncrypted,
+		&i.IsEnabled,
+		&i.CircuitState,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateProviderCircuitState = `-- name: UpdateProviderCircuitState :exec
 UPDATE providers SET circuit_state = $2, updated_at = now()
 WHERE id = $1
