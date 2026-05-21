@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
@@ -84,10 +85,15 @@ func RunMigrations(t *testing.T, pool *pgxpool.Pool) {
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok)
 	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
-	sqlBytes, err := os.ReadFile(filepath.Join(root, "migrations", "000001_initial_schema.up.sql"))
+	files, err := filepath.Glob(filepath.Join(root, "migrations", "*.up.sql"))
 	require.NoError(t, err)
-	_, err = pool.Exec(context.Background(), string(sqlBytes))
-	require.NoError(t, err)
+	sort.Strings(files)
+	for _, file := range files {
+		sqlBytes, err := os.ReadFile(file)
+		require.NoError(t, err)
+		_, err = pool.Exec(context.Background(), string(sqlBytes))
+		require.NoError(t, err)
+	}
 }
 
 func SeedUser(t *testing.T, q *db.Queries, username, password string, roles ...string) db.User {

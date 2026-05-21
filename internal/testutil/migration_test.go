@@ -23,6 +23,11 @@ func TestInitialMigrationCreatesPhase1Baseline(t *testing.T) {
 		"key_permissions",
 		"audit_logs",
 		"usage_events",
+		"key_allowed_models",
+		"budget_reservations",
+		"gateway_request_logs",
+		"provider_health_events",
+		"usage_aggregation_marks",
 	}
 	for _, table := range requiredTables {
 		var exists bool

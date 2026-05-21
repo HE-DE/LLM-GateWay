@@ -151,3 +151,148 @@ func (q *Queries) InsertUsageEvent(ctx context.Context, arg InsertUsageEventPara
 	)
 	return i, err
 }
+
+const listUnaggregatedUsageEvents = `-- name: ListUnaggregatedUsageEvents :many
+SELECT ue.id, ue.request_id, ue.user_id, ue.key_id, ue.provider_id, ue.model_id, ue.request_status, ue.error_type, ue.input_tokens, ue.output_tokens, ue.total_tokens, ue.cache_hit_input_tokens, ue.cache_miss_input_tokens, ue.upstream_cost, ue.internal_cost, ue.currency, ue.latency_ms, ue.first_token_latency_ms, ue.usage_source, ue.is_estimated, ue.reconciliation_status, ue.is_streaming, ue.stream_interrupted, ue.prompt_content, ue.created_at
+FROM usage_events ue
+LEFT JOIN usage_aggregation_marks mark
+  ON mark.usage_id = ue.id
+ AND mark.usage_created_at = ue.created_at
+ AND mark.task_name = 'aggregator'
+WHERE mark.usage_id IS NULL
+  AND ue.created_at >= $1
+  AND ue.created_at < $2
+ORDER BY ue.created_at ASC, ue.id ASC
+LIMIT $3
+`
+
+type ListUnaggregatedUsageEventsParams struct {
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CreatedAt_2 pgtype.Timestamptz `json:"created_at_2"`
+	Limit       int32              `json:"limit"`
+}
+
+func (q *Queries) ListUnaggregatedUsageEvents(ctx context.Context, arg ListUnaggregatedUsageEventsParams) ([]UsageEvent, error) {
+	rows, err := q.db.Query(ctx, listUnaggregatedUsageEvents, arg.CreatedAt, arg.CreatedAt_2, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageEvent
+	for rows.Next() {
+		var i UsageEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestID,
+			&i.UserID,
+			&i.KeyID,
+			&i.ProviderID,
+			&i.ModelID,
+			&i.RequestStatus,
+			&i.ErrorType,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.TotalTokens,
+			&i.CacheHitInputTokens,
+			&i.CacheMissInputTokens,
+			&i.UpstreamCost,
+			&i.InternalCost,
+			&i.Currency,
+			&i.LatencyMs,
+			&i.FirstTokenLatencyMs,
+			&i.UsageSource,
+			&i.IsEstimated,
+			&i.ReconciliationStatus,
+			&i.IsStreaming,
+			&i.StreamInterrupted,
+			&i.PromptContent,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markUsageReconciled = `-- name: MarkUsageReconciled :exec
+UPDATE usage_events
+SET reconciliation_status = $3
+WHERE id = $1 AND created_at = $2
+`
+
+type MarkUsageReconciledParams struct {
+	ID                   pgtype.UUID        `json:"id"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	ReconciliationStatus string             `json:"reconciliation_status"`
+}
+
+func (q *Queries) MarkUsageReconciled(ctx context.Context, arg MarkUsageReconciledParams) error {
+	_, err := q.db.Exec(ctx, markUsageReconciled, arg.ID, arg.CreatedAt, arg.ReconciliationStatus)
+	return err
+}
+
+const upsertDailyAggregate = `-- name: UpsertDailyAggregate :exec
+INSERT INTO daily_aggregates (
+    date, user_id, key_id, model_id, provider_id,
+    request_count, success_count, error_count,
+    input_tokens, output_tokens, total_tokens,
+    upstream_cost, internal_cost, avg_latency_ms, estimated_count
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ON CONFLICT (date, user_id, key_id, model_id, provider_id)
+DO UPDATE SET
+    request_count = daily_aggregates.request_count + EXCLUDED.request_count,
+    success_count = daily_aggregates.success_count + EXCLUDED.success_count,
+    error_count = daily_aggregates.error_count + EXCLUDED.error_count,
+    input_tokens = daily_aggregates.input_tokens + EXCLUDED.input_tokens,
+    output_tokens = daily_aggregates.output_tokens + EXCLUDED.output_tokens,
+    total_tokens = daily_aggregates.total_tokens + EXCLUDED.total_tokens,
+    upstream_cost = daily_aggregates.upstream_cost + EXCLUDED.upstream_cost,
+    internal_cost = daily_aggregates.internal_cost + EXCLUDED.internal_cost,
+    avg_latency_ms = EXCLUDED.avg_latency_ms,
+    estimated_count = daily_aggregates.estimated_count + EXCLUDED.estimated_count,
+    updated_at = now()
+`
+
+type UpsertDailyAggregateParams struct {
+	Date           pgtype.Date    `json:"date"`
+	UserID         pgtype.UUID    `json:"user_id"`
+	KeyID          pgtype.UUID    `json:"key_id"`
+	ModelID        pgtype.UUID    `json:"model_id"`
+	ProviderID     pgtype.UUID    `json:"provider_id"`
+	RequestCount   int32          `json:"request_count"`
+	SuccessCount   int32          `json:"success_count"`
+	ErrorCount     int32          `json:"error_count"`
+	InputTokens    int64          `json:"input_tokens"`
+	OutputTokens   int64          `json:"output_tokens"`
+	TotalTokens    int64          `json:"total_tokens"`
+	UpstreamCost   pgtype.Numeric `json:"upstream_cost"`
+	InternalCost   pgtype.Numeric `json:"internal_cost"`
+	AvgLatencyMs   int32          `json:"avg_latency_ms"`
+	EstimatedCount int32          `json:"estimated_count"`
+}
+
+func (q *Queries) UpsertDailyAggregate(ctx context.Context, arg UpsertDailyAggregateParams) error {
+	_, err := q.db.Exec(ctx, upsertDailyAggregate,
+		arg.Date,
+		arg.UserID,
+		arg.KeyID,
+		arg.ModelID,
+		arg.ProviderID,
+		arg.RequestCount,
+		arg.SuccessCount,
+		arg.ErrorCount,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.TotalTokens,
+		arg.UpstreamCost,
+		arg.InternalCost,
+		arg.AvgLatencyMs,
+		arg.EstimatedCount,
+	)
+	return err
+}

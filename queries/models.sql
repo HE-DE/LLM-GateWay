@@ -1,0 +1,24 @@
+-- name: CreateModel :one
+INSERT INTO models (provider_id, platform_name, upstream_name, is_enabled, max_context_tokens, max_output_tokens)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: GetModelByPlatformName :one
+SELECT * FROM models WHERE platform_name = $1;
+
+-- name: GetModelByID :one
+SELECT * FROM models WHERE id = $1;
+
+-- name: ListEnabledModels :many
+SELECT * FROM models WHERE is_enabled = true ORDER BY platform_name ASC;
+
+-- name: ListAllowedModelsForKey :many
+SELECT m.*
+FROM models m
+LEFT JOIN key_allowed_models kam ON kam.model_id = m.id AND kam.key_id = $1
+WHERE m.is_enabled = true
+  AND (
+      NOT EXISTS (SELECT 1 FROM key_allowed_models WHERE key_id = $1)
+      OR kam.key_id IS NOT NULL
+  )
+ORDER BY m.platform_name ASC;

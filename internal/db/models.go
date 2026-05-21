@@ -35,6 +35,20 @@ type BudgetPolicy struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type BudgetReservation struct {
+	RequestID           string             `json:"request_id"`
+	KeyID               pgtype.UUID        `json:"key_id"`
+	UserID              pgtype.UUID        `json:"user_id"`
+	Reservations        []byte             `json:"reservations"`
+	EstimatedTokens     int64              `json:"estimated_tokens"`
+	EstimatedCostMicros int64              `json:"estimated_cost_micros"`
+	ActualTokens        *int64             `json:"actual_tokens"`
+	ActualCostMicros    *int64             `json:"actual_cost_micros"`
+	Status              string             `json:"status"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ConfigChange struct {
 	ID        pgtype.UUID        `json:"id"`
 	ActorID   pgtype.UUID        `json:"actor_id"`
@@ -84,6 +98,25 @@ type ExportTask struct {
 	HeartbeatAt   pgtype.Timestamptz `json:"heartbeat_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type GatewayRequestLog struct {
+	ID         pgtype.UUID        `json:"id"`
+	RequestID  string             `json:"request_id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	KeyID      pgtype.UUID        `json:"key_id"`
+	ProviderID pgtype.UUID        `json:"provider_id"`
+	ModelID    pgtype.UUID        `json:"model_id"`
+	Status     string             `json:"status"`
+	ErrorCode  string             `json:"error_code"`
+	HttpStatus int32              `json:"http_status"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type KeyAllowedModel struct {
+	KeyID     pgtype.UUID        `json:"key_id"`
+	ModelID   pgtype.UUID        `json:"model_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type KeyPermission struct {
@@ -143,11 +176,27 @@ type Provider struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type ProviderHealthEvent struct {
+	ID         pgtype.UUID        `json:"id"`
+	ProviderID pgtype.UUID        `json:"provider_id"`
+	OldState   *string            `json:"old_state"`
+	NewState   string             `json:"new_state"`
+	Reason     string             `json:"reason"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type Role struct {
 	ID          pgtype.UUID        `json:"id"`
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type UsageAggregationMark struct {
+	UsageID        pgtype.UUID        `json:"usage_id"`
+	UsageCreatedAt pgtype.Timestamptz `json:"usage_created_at"`
+	TaskName       string             `json:"task_name"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
 type UsageEvent struct {
