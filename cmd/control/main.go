@@ -72,6 +72,7 @@ func run() error {
 	priceHandler := handler.NewPriceHandler(queryWrapper)
 	budgetHandler := handler.NewBudgetHandler(queryWrapper)
 	usageHandler := handler.NewUsageHandler(rdb)
+	settingsHandler := handler.NewSettingsHandler(queryWrapper)
 
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -120,6 +121,8 @@ func run() error {
 		admin.POST("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.Create)
 		admin.PUT("/budgets/:id", auth.RequireRoles("super_admin", "admin"), budgetHandler.Update)
 		admin.GET("/usage/today", auth.RequireRoles("super_admin", "admin"), usageHandler.Today)
+		admin.GET("/settings", auth.RequireRoles("super_admin", "admin"), settingsHandler.List)
+		admin.PUT("/settings/:key", auth.RequireRoles("super_admin"), settingsHandler.Update)
 	}
 
 	router.Static("/assets", filepath.Join("web", "dist", "assets"))
