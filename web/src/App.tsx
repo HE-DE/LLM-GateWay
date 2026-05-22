@@ -1,8 +1,16 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
 import Keys from "./pages/Keys";
+import Providers from "./pages/Providers";
+import Models from "./pages/Models";
+import Budgets from "./pages/Budgets";
+import Usage from "./pages/Usage";
+import Exports from "./pages/Exports";
+import Audit from "./pages/Audit";
+import Settings from "./pages/Settings";
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem("token");
@@ -15,18 +23,24 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route
-          path="/*"
           element={
             <PrivateRoute>
-              <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/users" element={<Users />} />
-                <Route path="/keys" element={<Keys />} />
-              </Routes>
+              <Layout />
             </PrivateRoute>
           }
-        />
-        <Route path="*" element={<Navigate to="/" />} />
+        >
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/users" element={<Users />} />
+          <Route path="/keys" element={<Keys />} />
+          <Route path="/providers" element={<Providers />} />
+          <Route path="/models" element={<Models />} />
+          <Route path="/budgets" element={<Budgets />} />
+          <Route path="/usage" element={<Usage />} />
+          <Route path="/exports" element={<Exports />} />
+          <Route path="/audit" element={<Audit />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   );

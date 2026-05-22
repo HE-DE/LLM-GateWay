@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 
@@ -57,12 +56,9 @@ export default function Keys() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 text-slate-950">
-      <header className="mb-6 flex items-center justify-between">
+    <div className="space-y-5">
+      <header>
         <h1 className="text-2xl font-bold">Virtual Keys</h1>
-        <Link className="text-sm text-slate-600 hover:text-slate-950" to="/">
-          Dashboard
-        </Link>
       </header>
 
       {error && (
