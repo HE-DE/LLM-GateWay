@@ -56,7 +56,12 @@ function query(params: Record<string, string | number | boolean | undefined | nu
 
 export type TodayUsage = {
   request_count: string;
+  success_count: string;
+  error_count: string;
+  input_tokens: string;
+  output_tokens: string;
   total_tokens: string;
+  upstream_cost_micros: string;
   estimated_count: string;
   internal_cost_micros: string;
 };
@@ -333,9 +338,21 @@ export type UsageEvent = {
   model_id: string;
   request_status: string;
   error_type?: string;
+  input_tokens: number;
+  output_tokens: number;
   total_tokens: number;
+  cache_hit_input_tokens: number;
+  cache_miss_input_tokens: number;
+  upstream_cost: string;
+  internal_cost: string;
   currency: string;
   latency_ms: number;
+  first_token_latency_ms?: number;
+  usage_source: string;
+  is_estimated: boolean;
+  reconciliation_status: string;
+  is_streaming: boolean;
+  stream_interrupted: boolean;
   created_at: string;
 };
 
