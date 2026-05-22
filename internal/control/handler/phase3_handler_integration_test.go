@@ -20,8 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/company/llm-gateway/internal/control/auth"
+	controlmw "github.com/company/llm-gateway/internal/control/middleware"
 	"github.com/company/llm-gateway/internal/db"
 	gatewaymw "github.com/company/llm-gateway/internal/gateway/middleware"
+	gatewayratelimit "github.com/company/llm-gateway/internal/gateway/ratelimit"
 	keycrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/testutil"
@@ -123,6 +125,19 @@ func TestPhase3ManagementUsersAndKeys(t *testing.T) {
 
 	alice := testutil.SeedUser(t, q.Queries, "phase3-alice", "password123", "admin", "user")
 	bob := testutil.SeedUser(t, q.Queries, "phase3-bob", "password123", "user")
+
+	apiUser := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/users", token, gin.H{
+		"username":     "phase3-api-user",
+		"email":        "phase3-api-user@example.com",
+		"password":     "password123",
+		"display_name": "Phase3 API User",
+	})
+	require.Equal(t, http.StatusCreated, apiUser.Code, apiUser.Body.String())
+	require.NotContains(t, apiUser.Body.String(), "password")
+	require.NotContains(t, apiUser.Body.String(), "password_hash")
+	var apiUserBody map[string]any
+	require.NoError(t, json.Unmarshal(apiUser.Body.Bytes(), &apiUserBody))
+	assert.Equal(t, "phase3-api-user", apiUserBody["username"])
 
 	listUsers := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users?limit=1&offset=1", token, nil)
 	require.Equal(t, http.StatusOK, listUsers.Code, listUsers.Body.String())
@@ -272,7 +287,7 @@ func TestPhase3ManagementUsersAndKeys(t *testing.T) {
 
 	audit := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/audit", token, nil)
 	require.Equal(t, http.StatusOK, audit.Code, audit.Body.String())
-	for _, action := range []string{"key.permissions.update", "key.models.update", "key.rotate"} {
+	for _, action := range []string{"user.create", "key.permissions.update", "key.models.update", "key.rotate"} {
 		assert.Contains(t, audit.Body.String(), action)
 	}
 }
@@ -501,6 +516,15 @@ func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
 	filterBudgets := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/budgets?target_type=model&target_id="+modelID+"&is_active=false", token, nil)
 	require.Equal(t, http.StatusOK, filterBudgets.Code, filterBudgets.Body.String())
 	assert.Contains(t, filterBudgets.Body.String(), "phase3-model-budget")
+
+	assertAuditActions(t, rawDB, []string{
+		"provider.create",
+		"provider.update",
+		"model.create",
+		"price.create",
+		"budget.create",
+		"budget.update",
+	})
 }
 
 func TestPhase3ManagementPreInvalidationFailurePreventsMutation(t *testing.T) {
@@ -570,21 +594,77 @@ func TestPhase3ManagementPreInvalidationFailurePreventsMutation(t *testing.T) {
 	require.Len(t, keys, 1)
 }
 
+func TestPhase3AdminRateLimitUsesRealRedisWithoutGatewayPrefix(t *testing.T) {
+	limits := phase3ManagementRouterLimits{AdminPerMinute: 2}
+	router, q, rawDB, _ := setupPhase3ManagementRouterWithLimits(t, limits)
+	user := testutil.SeedUser(t, q.Queries, "root-phase3-rate-limit", "password123", "super_admin")
+	token := loginSettingsIntegration(t, router, "root-phase3-rate-limit", "password123")
+
+	first := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	second := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
+	limited := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusTooManyRequests, limited.Code, limited.Body.String())
+	assert.JSONEq(t, `{"error":"admin_rate_limited"}`, limited.Body.String())
+
+	adminPattern := "admin:ratelimit:user:" + repo.ToUUID(user.ID).String() + ":*"
+	adminKeys, err := rawDB.RedisKeys(context.Background(), adminPattern)
+	require.NoError(t, err)
+	require.Len(t, adminKeys, 1)
+
+	gatewayKeyID := "phase3-rate-limit-key"
+	gatewayAllowed, err := rawDB.AllowGatewayRPM(context.Background(), gatewayKeyID, 1)
+	require.NoError(t, err)
+	assert.True(t, gatewayAllowed)
+	gatewayAllowed, err = rawDB.AllowGatewayRPM(context.Background(), gatewayKeyID, 1)
+	require.NoError(t, err)
+	assert.False(t, gatewayAllowed)
+
+	gatewayKeys, err := rawDB.RedisKeys(context.Background(), "ratelimit:key:"+gatewayKeyID+":*")
+	require.NoError(t, err)
+	require.Len(t, gatewayKeys, 1)
+	assert.NotEqual(t, adminKeys[0], gatewayKeys[0])
+}
+
 type settingsIntegrationDB interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 type phase3ManagementDB struct {
 	settingsIntegrationDB
-	invalidator *fakeKeyCacheInvalidator
+	invalidator     *fakeKeyCacheInvalidator
+	redisKeys       func(context.Context, string) ([]string, error)
+	allowGatewayRPM func(context.Context, string, int32) (bool, error)
 }
 
 func (db phase3ManagementDB) Invalidator() *fakeKeyCacheInvalidator {
 	return db.invalidator
 }
 
+func (db phase3ManagementDB) RedisKeys(ctx context.Context, pattern string) ([]string, error) {
+	return db.redisKeys(ctx, pattern)
+}
+
+func (db phase3ManagementDB) AllowGatewayRPM(ctx context.Context, keyID string, limit int32) (bool, error) {
+	return db.allowGatewayRPM(ctx, keyID, limit)
+}
+
+type phase3ManagementRouterLimits struct {
+	AdminPerMinute int64
+}
+
+func fixedPhase3RateLimitTime() time.Time {
+	return time.Date(2026, 5, 21, 10, 2, 0, 0, time.UTC)
+}
+
 func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phase3ManagementDB, *auth.JWTManager) {
+	return setupPhase3ManagementRouterWithLimits(t, phase3ManagementRouterLimits{})
+}
+
+func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3ManagementRouterLimits) (*gin.Engine, *repo.Queries, phase3ManagementDB, *auth.JWTManager) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -604,12 +684,23 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 	priceHandler := NewPriceHandler(q)
 	budgetHandler := NewBudgetHandler(q)
 	usageHandler := NewUsageQueryHandler(containers.Redis, q)
+	adminPerMinute := limits.AdminPerMinute
+	if adminPerMinute == 0 {
+		adminPerMinute = 120
+	}
+	adminLimiter := controlmw.NewAdminRateLimiter(containers.Redis, controlmw.AdminRateLimitConfig{
+		LimitPerMinute: adminPerMinute,
+		Now:            fixedPhase3RateLimitTime,
+	})
+	gatewayLimiter := gatewayratelimit.NewLimiter(containers.Redis, fixedPhase3RateLimitTime())
 
 	router := gin.New()
 	router.POST("/api/admin/login", authHandler.Login)
 	admin := router.Group("/api/admin")
 	admin.Use(auth.AuthMiddleware(jwtMgr))
+	admin.Use(adminLimiter.Require("user"))
 	{
+		admin.POST("/users", auth.RequireRoles("super_admin", "admin"), userHandler.Create)
 		admin.GET("/users", auth.RequireRoles("super_admin", "admin"), userHandler.List)
 		admin.GET("/users/:id", auth.RequireRoles("super_admin", "admin"), userHandler.Get)
 		admin.PUT("/users/:id/roles", auth.RequireRoles("super_admin"), roleHandler.ReplaceUserRoles)
@@ -638,7 +729,17 @@ func setupPhase3ManagementRouter(t *testing.T) (*gin.Engine, *repo.Queries, phas
 		admin.GET("/usage/events", auth.RequireRoles("super_admin", "admin"), usageHandler.Events)
 	}
 
-	return router, q, phase3ManagementDB{settingsIntegrationDB: containers.Pool, invalidator: invalidator}, jwtMgr
+	return router, q, phase3ManagementDB{
+		settingsIntegrationDB: containers.Pool,
+		invalidator:           invalidator,
+		redisKeys: func(ctx context.Context, pattern string) ([]string, error) {
+			return containers.Redis.Keys(ctx, pattern).Result()
+		},
+		allowGatewayRPM: func(ctx context.Context, keyID string, limit int32) (bool, error) {
+			allowed, _, err := gatewayLimiter.AllowRPM(ctx, keyID, limit)
+			return allowed, err
+		},
+	}, jwtMgr
 }
 
 func seedPhase3ManagementModel(t *testing.T, q *repo.Queries, platformName string, enabled bool) pgtype.UUID {
@@ -662,6 +763,16 @@ func seedPhase3ManagementModel(t *testing.T, q *repo.Queries, platformName strin
 	})
 	require.NoError(t, err)
 	return model.ID
+}
+
+func assertAuditActions(t *testing.T, rawDB settingsIntegrationDB, actions []string) {
+	t.Helper()
+	for _, action := range actions {
+		var count int
+		err := rawDB.QueryRow(context.Background(), `SELECT count(*) FROM audit_logs WHERE action = $1`, action).Scan(&count)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, count, 1, action)
+	}
 }
 
 func setupSettingsIntegrationRouter(t *testing.T) (*gin.Engine, *repo.Queries, settingsIntegrationDB, *auth.JWTManager) {

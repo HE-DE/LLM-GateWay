@@ -21,33 +21,70 @@ import (
 	"github.com/company/llm-gateway/internal/testutil"
 )
 
-func TestUsageQueries(t *testing.T) {
+func TestPhase3UsageQueries(t *testing.T) {
 	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
 	root := testutil.SeedUser(t, q.Queries, "root-usage-queries", "password123", "super_admin")
 	token := loginSettingsIntegration(t, router, "root-usage-queries", "password123")
 	provider, model, key := seedUsageQueryData(t, q, root.ID)
 	seedUsageQueryEvents(t, q, rawDB, root.ID, key.ID, provider.ID, model.ID)
-	startAt := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339)
-	endAt := time.Now().UTC().AddDate(0, 0, 1).Format(time.RFC3339)
+	now := time.Now().UTC()
+	startAt := now.AddDate(0, 0, -1).Format(time.RFC3339)
+	endAt := now.AddDate(0, 0, 1).Format(time.RFC3339)
 	customRange := "preset=custom&start_at=" + url.QueryEscape(startAt) + "&end_at=" + url.QueryEscape(endAt)
+	filterQuery := "&user_id=" + repo.ToUUID(root.ID).String() +
+		"&key_id=" + repo.ToUUID(key.ID).String() +
+		"&provider_id=" + repo.ToUUID(provider.ID).String() +
+		"&model_id=" + repo.ToUUID(model.ID).String()
 
 	summary := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/summary?"+customRange, token, nil)
 	require.Equal(t, http.StatusOK, summary.Code, summary.Body.String())
-	assert.Contains(t, summary.Body.String(), `"request_count":2`)
+	var summaryBody map[string]any
+	require.NoError(t, json.Unmarshal(summary.Body.Bytes(), &summaryBody))
+	assert.Equal(t, float64(2), summaryBody["request_count"])
+	assert.Equal(t, float64(1), summaryBody["success_count"])
+	assert.Equal(t, float64(1), summaryBody["error_count"])
+	assert.Equal(t, float64(20), summaryBody["input_tokens"])
+	assert.Equal(t, float64(40), summaryBody["output_tokens"])
+	assert.Equal(t, float64(60), summaryBody["total_tokens"])
 	assert.NotContains(t, strings.ToLower(summary.Body.String()), "prompt")
 
 	daily := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/daily?"+customRange, token, nil)
 	require.Equal(t, http.StatusOK, daily.Code, daily.Body.String())
-	assert.Contains(t, daily.Body.String(), time.Now().UTC().Format("2006-01-02"))
+	var dailyRows []map[string]any
+	require.NoError(t, json.Unmarshal(daily.Body.Bytes(), &dailyRows))
+	require.Len(t, dailyRows, 1)
+	assert.Equal(t, now.Format("2006-01-02"), dailyRows[0]["date"])
+	assert.Equal(t, float64(2), dailyRows[0]["request_count"])
+	assert.Equal(t, float64(60), dailyRows[0]["total_tokens"])
+
+	filteredDaily := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/daily?"+customRange+filterQuery, token, nil)
+	require.Equal(t, http.StatusOK, filteredDaily.Code, filteredDaily.Body.String())
+	var filteredDailyRows []map[string]any
+	require.NoError(t, json.Unmarshal(filteredDaily.Body.Bytes(), &filteredDailyRows))
+	require.Len(t, filteredDailyRows, 1)
+	assert.Equal(t, float64(2), filteredDailyRows[0]["request_count"])
 
 	breakdown := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?"+customRange+"&group_by=model", token, nil)
 	require.Equal(t, http.StatusOK, breakdown.Code, breakdown.Body.String())
-	assert.Contains(t, breakdown.Body.String(), "usage-query-model")
+	var breakdownRows []map[string]any
+	require.NoError(t, json.Unmarshal(breakdown.Body.Bytes(), &breakdownRows))
+	require.Len(t, breakdownRows, 1)
+	assert.Equal(t, "usage-query-model", breakdownRows[0]["group_name"])
+	assert.Equal(t, repo.ToUUID(model.ID).String(), breakdownRows[0]["group_id"])
+	assert.Equal(t, float64(2), breakdownRows[0]["request_count"])
+
+	filteredBreakdown := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?"+customRange+"&group_by=provider"+filterQuery, token, nil)
+	require.Equal(t, http.StatusOK, filteredBreakdown.Code, filteredBreakdown.Body.String())
+	var filteredBreakdownRows []map[string]any
+	require.NoError(t, json.Unmarshal(filteredBreakdown.Body.Bytes(), &filteredBreakdownRows))
+	require.Len(t, filteredBreakdownRows, 1)
+	assert.Equal(t, "usage-query-provider", filteredBreakdownRows[0]["group_name"])
+	assert.Equal(t, float64(2), filteredBreakdownRows[0]["request_count"])
 
 	invalidBreakdown := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?group_by=prompt", token, nil)
 	require.Equal(t, http.StatusBadRequest, invalidBreakdown.Code, invalidBreakdown.Body.String())
 
-	events := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?"+customRange+"&limit=999", token, nil)
+	events := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?"+customRange+filterQuery+"&limit=999", token, nil)
 	require.Equal(t, http.StatusOK, events.Code, events.Body.String())
 	assert.NotContains(t, strings.ToLower(events.Body.String()), "prompt")
 	assert.NotContains(t, events.Body.String(), key.KeyHash)
@@ -56,6 +93,12 @@ func TestUsageQueries(t *testing.T) {
 	var eventRows []map[string]any
 	require.NoError(t, json.Unmarshal(events.Body.Bytes(), &eventRows))
 	require.Len(t, eventRows, 2)
+	for _, row := range eventRows {
+		assert.Equal(t, repo.ToUUID(root.ID).String(), row["user_id"])
+		assert.Equal(t, repo.ToUUID(key.ID).String(), row["key_id"])
+		assert.Equal(t, repo.ToUUID(provider.ID).String(), row["provider_id"])
+		assert.Equal(t, repo.ToUUID(model.ID).String(), row["model_id"])
+	}
 }
 
 func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.Provider, db.Model, db.VirtualKey) {

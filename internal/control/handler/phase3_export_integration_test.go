@@ -4,15 +4,16 @@ package handler
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,9 +21,10 @@ import (
 	"github.com/company/llm-gateway/internal/db"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/testutil"
+	"github.com/company/llm-gateway/internal/worker/exporter"
 )
 
-func TestExportTaskAPIs(t *testing.T) {
+func TestPhase3ExportTaskAPIs(t *testing.T) {
 	router, q, rawDB, exportDir := setupExportIntegrationRouter(t)
 	root := testutil.SeedUser(t, q.Queries, "root-export", "password123", "super_admin")
 	admin := testutil.SeedUser(t, q.Queries, "admin-export", "password123", "admin")
@@ -75,6 +77,8 @@ func TestExportTaskAPIs(t *testing.T) {
 	rootList := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports", rootToken, nil)
 	require.Equal(t, http.StatusOK, rootList.Code, rootList.Body.String())
 	assert.Contains(t, rootList.Body.String(), repo.ToUUID(otherTask.ID).String())
+	_, err = rawDB.Exec(context.Background(), `UPDATE export_tasks SET status = 'cancelled' WHERE id = $1`, otherTask.ID)
+	require.NoError(t, err)
 
 	get := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+taskID, adminToken, nil)
 	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
@@ -98,19 +102,38 @@ func TestExportTaskAPIs(t *testing.T) {
 	failedDownload := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+repo.ToUUID(failedTask.ID).String()+"/download", adminToken, nil)
 	require.Equal(t, http.StatusConflict, failedDownload.Code, failedDownload.Body.String())
 
-	filePath := filepath.Join(exportDir, "usage-summary.csv")
-	require.NoError(t, os.WriteFile(filePath, []byte("date,total\n2026-05-21,1\n"), 0o600))
-	successTask, err := q.CreateExportTask(context.Background(), db.CreateExportTaskParams{
-		CreatorID: admin.ID,
-		Params:    []byte(`{"type":"usage_summary","preset":"7d","max_rows":100000}`),
+	seed := seedPhase3ExportUsage(t, q, rawDB, admin.ID)
+	workerTask := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+		"type":   "usage_summary",
+		"preset": "7d",
 	})
+	require.Equal(t, http.StatusCreated, workerTask.Code, workerTask.Body.String())
+	var workerTaskBody map[string]any
+	require.NoError(t, json.Unmarshal(workerTask.Body.Bytes(), &workerTaskBody))
+	workerTaskID := workerTaskBody["id"].(string)
+
+	exp := exporter.New(q, exporter.NewDBQuery(rawDB), exporter.Config{Directory: exportDir})
+	processed, err := exp.RunOnce(context.Background())
 	require.NoError(t, err)
-	_, err = rawDB.Exec(context.Background(), `UPDATE export_tasks SET status = 'success', file_path = $1 WHERE id = $2`, filePath, successTask.ID)
-	require.NoError(t, err)
-	download := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+repo.ToUUID(successTask.ID).String()+"/download", adminToken, nil)
+	require.Equal(t, 1, processed)
+
+	download := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+workerTaskID+"/download", adminToken, nil)
 	require.Equal(t, http.StatusOK, download.Code, download.Body.String())
-	assert.Contains(t, download.Body.String(), "date,total")
-	assert.NotContains(t, download.Body.String(), filePath)
+	text := download.Body.String()
+	assert.Contains(t, text, "date,user_id,user_name")
+	assert.Contains(t, text, "sk-p...abcd")
+	assert.NotContains(t, text, seed.keyHash)
+	assert.NotContains(t, text, "sk-phase3-abcd")
+	assert.NotContains(t, strings.ToLower(text), "prompt")
+	assert.NotContains(t, strings.ToLower(text), "response")
+	assert.NotContains(t, text, "provider-export-secret")
+	assert.NotContains(t, text, exportDir)
+
+	rows, err := csv.NewReader(strings.NewReader(text)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "1", rows[1][8])
+	assert.Equal(t, "6", rows[1][13])
 
 	var auditCount int
 	err = rawDB.QueryRow(context.Background(), `SELECT count(*) FROM audit_logs WHERE actor_id = $1 AND action IN ('export.create', 'export.cancel', 'export.download')`, admin.ID).Scan(&auditCount)
@@ -118,7 +141,7 @@ func TestExportTaskAPIs(t *testing.T) {
 	assert.GreaterOrEqual(t, auditCount, 3)
 
 	var params []byte
-	err = rawDB.QueryRow(context.Background(), `SELECT params FROM export_tasks WHERE id = $1`, successTask.ID).Scan(&params)
+	err = rawDB.QueryRow(context.Background(), `SELECT params FROM export_tasks WHERE id = $1`, repo.ToPgUUID(uuid.MustParse(workerTaskID))).Scan(&params)
 	require.NoError(t, err)
 	lowerParams := strings.ToLower(string(params))
 	assert.NotContains(t, lowerParams, "prompt")
@@ -156,4 +179,61 @@ func setupExportIntegrationRouter(t *testing.T) (*gin.Engine, *repo.Queries, set
 		admin.GET("/exports/:id/download", auth.RequireRoles("super_admin", "admin"), exportHandler.Download)
 	}
 	return router, q, containers.Pool, exportDir
+}
+
+type phase3ExportSeed struct {
+	keyHash string
+}
+
+func seedPhase3ExportUsage(t *testing.T, q *repo.Queries, rawDB settingsIntegrationDB, userID pgtype.UUID) phase3ExportSeed {
+	t.Helper()
+	ctx := context.Background()
+	keyHash := strings.ReplaceAll(uuid.NewString(), "-", "") + strings.ReplaceAll(uuid.NewString(), "-", "")
+	key, err := q.CreateKey(ctx, db.CreateKeyParams{
+		UserID:    userID,
+		KeyHash:   keyHash,
+		KeyPrefix: "sk-phase3-abcd",
+		Name:      "phase3-export-key",
+		Status:    "active",
+	})
+	require.NoError(t, err)
+	provider, err := q.CreateProvider(ctx, db.CreateProviderParams{
+		Name:            "phase3-export-provider",
+		ProviderType:    "deepseek",
+		BaseUrl:         "https://export.example",
+		ApiKeyEncrypted: "provider-export-secret",
+		IsEnabled:       true,
+		CircuitState:    "closed",
+	})
+	require.NoError(t, err)
+	model, err := q.CreateModel(ctx, db.CreateModelParams{
+		ProviderID:       provider.ID,
+		PlatformName:     "phase3-export-model",
+		UpstreamName:     "deepseek-chat",
+		IsEnabled:        true,
+		MaxContextTokens: 4096,
+		MaxOutputTokens:  1024,
+	})
+	require.NoError(t, err)
+	event, err := q.InsertUsageEvent(ctx, db.InsertUsageEventParams{
+		RequestID:            "phase3-export-req",
+		UserID:               userID,
+		KeyID:                key.ID,
+		ProviderID:           provider.ID,
+		ModelID:              model.ID,
+		RequestStatus:        "success",
+		InputTokens:          4,
+		OutputTokens:         2,
+		TotalTokens:          6,
+		UpstreamCost:         numericForTest(t, "0.01"),
+		InternalCost:         numericForTest(t, "0.02"),
+		Currency:             "CNY",
+		LatencyMs:            120,
+		UsageSource:          "upstream",
+		ReconciliationStatus: "completed",
+	})
+	require.NoError(t, err)
+	_, err = rawDB.Exec(ctx, `UPDATE usage_events SET prompt_content = $1 WHERE id = $2 AND created_at = $3`, "secret prompt", event.ID, event.CreatedAt)
+	require.NoError(t, err)
+	return phase3ExportSeed{keyHash: keyHash}
 }
