@@ -34,7 +34,7 @@ type ExportHandler struct {
 }
 
 type CreateExportRequest struct {
-	Type       string     `json:"type" binding:"required,oneof=usage_summary usage_events budget_report"`
+	Type       string     `json:"type" binding:"required,oneof=usage_summary"`
 	Preset     string     `json:"preset" binding:"required"`
 	StartAt    *time.Time `json:"start_at"`
 	EndAt      *time.Time `json:"end_at"`

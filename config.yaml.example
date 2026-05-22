@@ -21,6 +21,8 @@ deepseek:
   base_url: "https://api.deepseek.com"
   api_key: ""
   timeout_sec: 60
+secret:
+  encryption_key: ""
 log:
   level: debug
   format: text

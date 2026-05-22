@@ -385,7 +385,7 @@ export type ExportTask = {
 };
 
 export type CreateExportRequest = {
-  type: "usage_summary" | "usage_events" | "budget_report";
+  type: "usage_summary";
   preset: string;
   start_at?: string;
   end_at?: string;
@@ -411,8 +411,23 @@ export function cancelExport(id: string): Promise<ExportTask> {
   return request<ExportTask>(`/exports/${id}/cancel`, { method: "POST" });
 }
 
-export function exportDownloadUrl(id: string): string {
-  return `${BASE_URL}/exports/${id}/download`;
+export async function downloadExport(id: string): Promise<Blob> {
+  const token = localStorage.getItem("token");
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${BASE_URL}/exports/${id}/download`, { headers });
+  if (res.status === 401) {
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    window.location.href = "/login";
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Request failed: ${res.status}`);
+  }
+  return res.blob();
 }
 
 export type AuditLog = {

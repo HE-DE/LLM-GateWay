@@ -18,6 +18,7 @@ import (
 
 	"github.com/company/llm-gateway/internal/control/auth"
 	"github.com/company/llm-gateway/internal/db"
+	secretcrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/testutil"
 )
@@ -36,7 +37,7 @@ func setupAdminRouter(t *testing.T) (*gin.Engine, *db.Queries, *auth.JWTManager)
 	roleHandler := NewRoleHandler(q)
 	keyHandler := NewKeyHandler(q)
 	auditHandler := NewAuditHandler(q)
-	providerHandler := NewProviderHandler(q)
+	providerHandler := NewProviderHandler(q, secretcrypto.NewSecretCodec("test-secret-material"))
 	modelHandler := NewModelHandler(q)
 	priceHandler := NewPriceHandler(q)
 	budgetHandler := NewBudgetHandler(q)

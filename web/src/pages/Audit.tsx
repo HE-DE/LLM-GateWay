@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { listAudit, type AuditLog } from "../api/client";
 
@@ -19,7 +19,17 @@ export default function Audit() {
   const loadAudit = async () => {
     setError("");
     try {
-      setLogs(await listAudit());
+      setLogs(
+        await listAudit({
+          actor_id: actorId.trim() || undefined,
+          action: action.trim() || undefined,
+          target_type: targetType.trim() || undefined,
+          start_at: toApiDateTime(startAt),
+          end_at: toApiDateTime(endAt),
+          limit: pageSize,
+          offset: page * pageSize,
+        }),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load audit logs");
     }
@@ -27,26 +37,7 @@ export default function Audit() {
 
   useEffect(() => {
     void loadAudit();
-  }, []);
-
-  const filteredLogs = useMemo(() => {
-    const startTime = startAt ? new Date(startAt).getTime() : null;
-    const endTime = endAt ? new Date(endAt).getTime() : null;
-    return logs.filter((log) => {
-      const created = new Date(log.created_at).getTime();
-      return (
-        includes(log.actor_id, actorId) &&
-        includes(log.action, action) &&
-        includes(log.target_type, targetType) &&
-        (startTime === null || created >= startTime) &&
-        (endTime === null || created <= endTime)
-      );
-    });
-  }, [action, actorId, endAt, logs, startAt, targetType]);
-
-  const pageCount = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
-  const currentPage = Math.min(page, pageCount - 1);
-  const pageLogs = filteredLogs.slice(currentPage * pageSize, currentPage * pageSize + pageSize);
+  }, [action, actorId, endAt, page, startAt, targetType]);
 
   useEffect(() => {
     setPage(0);
@@ -87,7 +78,7 @@ export default function Audit() {
               </tr>
             </thead>
             <tbody>
-              {pageLogs.map((log) => (
+              {logs.map((log) => (
                 <tr key={log.id} className="border-b last:border-0">
                   <td className="px-4 py-3 whitespace-nowrap">{formatDate(log.created_at)}</td>
                   <td className="px-4 py-3 font-mono text-xs">{log.actor_id || ""}</td>
@@ -102,13 +93,13 @@ export default function Audit() {
         </div>
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
           <span className="text-slate-600">
-            {filteredLogs.length} logs, page {currentPage + 1} of {pageCount}
+            Page {page + 1}
           </span>
           <div className="flex gap-2">
-            <button type="button" className={secondaryButtonClass} disabled={currentPage === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>
+            <button type="button" className={secondaryButtonClass} disabled={page === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>
               Previous
             </button>
-            <button type="button" className={secondaryButtonClass} disabled={currentPage >= pageCount - 1} onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))}>
+            <button type="button" className={secondaryButtonClass} disabled={logs.length < pageSize} onClick={() => setPage((value) => value + 1)}>
               Next
             </button>
           </div>
@@ -118,8 +109,8 @@ export default function Audit() {
   );
 }
 
-function includes(value: string | null | undefined, filter: string) {
-  return !filter.trim() || String(value || "").toLowerCase().includes(filter.trim().toLowerCase());
+function toApiDateTime(value: string) {
+  return value ? new Date(value).toISOString() : undefined;
 }
 
 function formatDate(value: string) {

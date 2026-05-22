@@ -23,7 +23,7 @@ import (
 	"github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/gateway/ratelimit"
 	"github.com/company/llm-gateway/internal/gateway/stats"
-	"github.com/company/llm-gateway/internal/pkg/crypto"
+	keycrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/provider/deepseek"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/company/llm-gateway/internal/testutil"
@@ -37,6 +37,7 @@ func TestNonStreamingSuccess(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "chatcmpl-mock")
 	assert.Equal(t, 1, ctx.Mock.Calls())
+	assert.Equal(t, "Bearer test-upstream-key", ctx.Mock.LastAuthorization())
 
 	usage := getUsageByRequestID(t, ctx, "req-nonstream")
 	assert.Equal(t, "success", usage.RequestStatus)
@@ -116,14 +117,16 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	testutil.RunMigrations(t, containers.Pool)
 	mock := testutil.NewDeepSeekMock(t)
 	mock.SetScenario(scenario)
+	mock.ExpectAuthorization("Bearer test-upstream-key")
 
 	q := repo.New(containers.Pool)
+	secretCodec := keycrypto.NewSecretCodec("test-secret-material")
 	user := testutil.SeedUser(t, q.Queries, "gateway-user", "password123", "user")
 	plaintextKey := "sk-gateway-test"
 	key, err := q.CreateKey(context.Background(), db.CreateKeyParams{
 		UserID:    user.ID,
-		KeyHash:   crypto.HashKey(plaintextKey),
-		KeyPrefix: crypto.PrefixKey(plaintextKey),
+		KeyHash:   keycrypto.HashKey(plaintextKey),
+		KeyPrefix: keycrypto.PrefixKey(plaintextKey),
 		Name:      "gateway",
 		Status:    "active",
 	})
@@ -141,7 +144,7 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 		Name:            "deepseek",
 		ProviderType:    "deepseek",
 		BaseUrl:         mock.URL,
-		ApiKeyEncrypted: "test-upstream-key",
+		ApiKeyEncrypted: mustEncryptProviderSecret(t, secretCodec, "test-upstream-key"),
 		IsEnabled:       true,
 		CircuitState:    "closed",
 	})
@@ -189,8 +192,12 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	}
 	handler := NewHandler(Dependencies{
 		Store: q,
-		ProviderFactory: func(row db.Provider) ProviderClient {
-			return deepseek.NewClient(row.BaseUrl, row.ApiKeyEncrypted, time.Second)
+		ProviderFactory: func(row db.Provider) (ProviderClient, error) {
+			apiKey, err := secretCodec.Decrypt(row.ApiKeyEncrypted)
+			if err != nil {
+				return nil, err
+			}
+			return deepseek.NewClient(row.BaseUrl, apiKey, time.Second), nil
 		},
 		RateLimiter:   ratelimit.NewRuntimeLimiter(containers.Redis),
 		BudgetService: budget.NewRuntimeService(q, containers.Redis),
@@ -212,6 +219,13 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	v1.POST("/chat/completions", handler.ChatCompletions)
 
 	return router, gatewayTestContext{Repo: q, Pool: containers.Pool, Redis: containers.Redis, Mock: mock, PlaintextKey: plaintextKey}
+}
+
+func mustEncryptProviderSecret(t *testing.T, codec *keycrypto.SecretCodec, plaintext string) string {
+	t.Helper()
+	ciphertext, err := codec.Encrypt(plaintext)
+	require.NoError(t, err)
+	return ciphertext
 }
 
 func performGatewayChat(router http.Handler, key, requestID string, stream bool, cancel ...any) *httptest.ResponseRecorder {

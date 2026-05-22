@@ -252,6 +252,8 @@ func TestExportCreateValidatesRequest(t *testing.T) {
 		body string
 	}{
 		{name: "type", body: `{"type":"prompt_dump","preset":"7d"}`},
+		{name: "unsupported worker type", body: `{"type":"usage_events","preset":"7d"}`},
+		{name: "unsupported budget report", body: `{"type":"budget_report","preset":"7d"}`},
 		{name: "preset", body: `{"type":"usage_summary","preset":"all_time"}`},
 		{name: "filters", body: `{"type":"usage_summary","preset":"7d","user_id":"bad"}`},
 		{name: "range days", body: `{"type":"usage_summary","preset":"custom","start_at":"2025-01-01T00:00:00Z","end_at":"2026-05-21T00:00:00Z"}`},
@@ -302,7 +304,7 @@ func TestExportListAndGetReturnCreatorTaskMetadata(t *testing.T) {
 func TestExportCancelWorksForPendingAndRunning(t *testing.T) {
 	store := newFakeExportDB()
 	router, token, userID := setupExportRouter(store, "admin")
-	create := performExportJSON(router, http.MethodPost, "/api/admin/exports", token, `{"type":"usage_events","preset":"7d"}`)
+	create := performExportJSON(router, http.MethodPost, "/api/admin/exports", token, `{"type":"usage_summary","preset":"7d"}`)
 	require.Equal(t, http.StatusCreated, create.Code, create.Body.String())
 	var created map[string]any
 	require.NoError(t, json.Unmarshal(create.Body.Bytes(), &created))

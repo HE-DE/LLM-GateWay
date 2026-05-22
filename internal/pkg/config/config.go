@@ -17,6 +17,7 @@ type Config struct {
 	Database  DatabaseConfig  `mapstructure:"database"`
 	Redis     RedisConfig     `mapstructure:"redis"`
 	DeepSeek  DeepSeekConfig  `mapstructure:"deepseek"`
+	Secret    SecretConfig    `mapstructure:"secret"`
 	Log       LogConfig       `mapstructure:"log"`
 	Bootstrap BootstrapConfig `mapstructure:"bootstrap"`
 }
@@ -66,6 +67,10 @@ type DeepSeekConfig struct {
 	BaseURL string `mapstructure:"base_url"`
 	APIKey  string `mapstructure:"api_key"`
 	Timeout int    `mapstructure:"timeout_sec"`
+}
+
+type SecretConfig struct {
+	EncryptionKey string `mapstructure:"encryption_key"`
 }
 
 type LogConfig struct {
@@ -125,6 +130,7 @@ func Load(path string) (*Config, error) {
 		"deepseek.base_url",
 		"deepseek.api_key",
 		"deepseek.timeout_sec",
+		"secret.encryption_key",
 		"log.level",
 		"log.format",
 		"bootstrap.admin_username",
@@ -145,6 +151,9 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	if cfg.Secret.EncryptionKey == "" {
+		cfg.Secret.EncryptionKey = cfg.DeepSeek.APIKey
 	}
 	return &cfg, nil
 }

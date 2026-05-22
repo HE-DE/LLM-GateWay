@@ -22,6 +22,7 @@ import (
 	controlmiddleware "github.com/company/llm-gateway/internal/control/middleware"
 	gatewaymiddleware "github.com/company/llm-gateway/internal/gateway/middleware"
 	"github.com/company/llm-gateway/internal/pkg/config"
+	secretcrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
 	"github.com/company/llm-gateway/internal/repo"
@@ -67,7 +68,8 @@ func run() error {
 	roleHandler := handler.NewRoleHandler(queryWrapper)
 	keyHandler := handler.NewKeyHandler(queryWrapper, gatewaymiddleware.NewRedisKeyAuthCache(rdb))
 	auditHandler := handler.NewAuditHandler(queryWrapper)
-	providerHandler := handler.NewProviderHandler(queryWrapper)
+	secretCodec := secretcrypto.NewSecretCodec(cfg.Secret.EncryptionKey)
+	providerHandler := handler.NewProviderHandler(queryWrapper, secretCodec)
 	modelHandler := handler.NewModelHandler(queryWrapper)
 	priceHandler := handler.NewPriceHandler(queryWrapper)
 	budgetHandler := handler.NewBudgetHandler(queryWrapper)

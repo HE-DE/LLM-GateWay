@@ -48,6 +48,11 @@ func TestPhase3ExportTaskAPIs(t *testing.T) {
 		"preset": "7d",
 	})
 	require.Equal(t, http.StatusBadRequest, invalidType.Code, invalidType.Body.String())
+	unsupportedType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+		"type":   "usage_events",
+		"preset": "7d",
+	})
+	require.Equal(t, http.StatusBadRequest, unsupportedType.Code, unsupportedType.Body.String())
 	invalidFilter := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
 		"type":    "usage_summary",
 		"preset":  "7d",

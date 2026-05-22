@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import {
   cancelExport,
   createExport,
-  exportDownloadUrl,
+  downloadExport,
   listExports,
   type CreateExportRequest,
   type ExportTask,
@@ -95,6 +95,23 @@ export default function Exports() {
     }
   };
 
+  const downloadTask = async (task: ExportTask) => {
+    setError("");
+    try {
+      const blob = await downloadExport(task.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `export-${task.id}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download export");
+    }
+  };
+
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
@@ -169,7 +186,7 @@ export default function Exports() {
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-2">
                         {task.status === "success" && (
-                          <button type="button" className={secondaryButtonClass} onClick={() => { window.location.href = exportDownloadUrl(task.id); }}>
+                          <button type="button" className={secondaryButtonClass} onClick={() => void downloadTask(task)}>
                             Download
                           </button>
                         )}

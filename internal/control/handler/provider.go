@@ -1,16 +1,28 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/company/llm-gateway/internal/db"
+	secretcrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/repo"
 )
 
+type providerStore interface {
+	auditWriter
+	ListProviders(context.Context, db.ListProvidersParams) ([]db.Provider, error)
+	CreateProvider(context.Context, db.CreateProviderParams) (db.Provider, error)
+	GetProviderByID(context.Context, pgtype.UUID) (db.Provider, error)
+	UpdateProvider(context.Context, db.UpdateProviderParams) (db.Provider, error)
+}
+
 type ProviderHandler struct {
-	repo *repo.Queries
+	repo        providerStore
+	secretCodec *secretcrypto.SecretCodec
 }
 
 type providerRequest struct {
@@ -22,8 +34,8 @@ type providerRequest struct {
 	CircuitState    string `json:"circuit_state"`
 }
 
-func NewProviderHandler(r *repo.Queries) *ProviderHandler {
-	return &ProviderHandler{repo: r}
+func NewProviderHandler(r providerStore, secretCodec *secretcrypto.SecretCodec) *ProviderHandler {
+	return &ProviderHandler{repo: r, secretCodec: secretCodec}
 }
 
 func (h *ProviderHandler) List(c *gin.Context) {
@@ -49,11 +61,16 @@ func (h *ProviderHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "api_key_encrypted is required"})
 		return
 	}
+	apiKeyEncrypted, err := h.encryptProviderSecret(req.APIKeyEncrypted)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "provider_secret_unavailable"})
+		return
+	}
 	row, err := h.repo.CreateProvider(c.Request.Context(), db.CreateProviderParams{
 		Name:            req.Name,
 		ProviderType:    req.ProviderType,
 		BaseUrl:         req.BaseURL,
-		ApiKeyEncrypted: req.APIKeyEncrypted,
+		ApiKeyEncrypted: apiKeyEncrypted,
 		IsEnabled:       req.IsEnabled,
 		CircuitState:    defaultString(req.CircuitState, "closed"),
 	})
@@ -83,6 +100,13 @@ func (h *ProviderHandler) Update(c *gin.Context) {
 			return
 		}
 		apiKeyEncrypted = existing.ApiKeyEncrypted
+	} else {
+		var err error
+		apiKeyEncrypted, err = h.encryptProviderSecret(apiKeyEncrypted)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "provider_secret_unavailable"})
+			return
+		}
 	}
 	row, err := h.repo.UpdateProvider(c.Request.Context(), db.UpdateProviderParams{
 		ID:              repo.ToPgUUID(id),
@@ -99,6 +123,13 @@ func (h *ProviderHandler) Update(c *gin.Context) {
 	}
 	auditFromRequest(c, h.repo, "provider.update", "provider", id)
 	c.JSON(http.StatusOK, providerResponse(row))
+}
+
+func (h *ProviderHandler) encryptProviderSecret(plaintext string) (string, error) {
+	if h.secretCodec == nil {
+		return "", secretcrypto.ErrMissingSecretMaterial
+	}
+	return h.secretCodec.Encrypt(plaintext)
 }
 
 func providerResponse(row db.Provider) gin.H {

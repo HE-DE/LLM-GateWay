@@ -51,6 +51,7 @@ services:
       LLM_GATEWAY_DATABASE_DBNAME: llm_gateway
       LLM_GATEWAY_DATABASE_SSLMODE: disable
       LLM_GATEWAY_REDIS_ADDR: redis:6379
+      LLM_GATEWAY_SECRET_ENCRYPTION_KEY: dev-secret-encryption-key
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -73,6 +74,7 @@ services:
       LLM_GATEWAY_DATABASE_SSLMODE: disable
       LLM_GATEWAY_REDIS_ADDR: redis:6379
       LLM_GATEWAY_CONTROL_JWT_SECRET: dev-jwt-secret
+      LLM_GATEWAY_SECRET_ENCRYPTION_KEY: dev-secret-encryption-key
       LLM_GATEWAY_BOOTSTRAP_ADMIN_USERNAME: admin
       LLM_GATEWAY_BOOTSTRAP_ADMIN_PASSWORD: dev-admin-password
       LLM_GATEWAY_BOOTSTRAP_ADMIN_EMAIL: admin@example.com

@@ -39,7 +39,7 @@ type ProviderClient interface {
 	provider.LLMProvider
 }
 
-type ProviderFactory func(row db.Provider) ProviderClient
+type ProviderFactory func(row db.Provider) (ProviderClient, error)
 
 type Dependencies struct {
 	Store                  Store
@@ -194,7 +194,11 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 }
 
 func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool) {
-	providerClient := h.deps.ProviderFactory(resolved.Provider)
+	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
+	if err != nil {
+		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
+		return
+	}
 	resp, err := providerClient.ChatCompletion(c.Request.Context(), req)
 	if err != nil {
 		_ = h.deps.Breaker.RecordFailure(context.Background(), repo.ToUUID(resolved.Provider.ID), providerErrorCode(err))
@@ -228,7 +232,11 @@ func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, auth
 }
 
 func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool) {
-	providerClient := h.deps.ProviderFactory(resolved.Provider)
+	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
+	if err != nil {
+		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
+		return
+	}
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	req.Raw = ensureStreamOptions(req.Raw)

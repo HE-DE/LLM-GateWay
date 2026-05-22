@@ -296,6 +296,7 @@ func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
 	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
 	testutil.SeedUser(t, q.Queries, "root-phase3-management-apis", "password123", "super_admin")
 	token := loginSettingsIntegration(t, router, "root-phase3-management-apis", "password123")
+	secretCodec := keycrypto.NewSecretCodec("test-secret-material")
 
 	provider := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/providers", token, gin.H{
 		"name":              "phase3-provider",
@@ -325,7 +326,11 @@ func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
 	require.NotContains(t, updateProvider.Body.String(), "encrypted-provider-secret")
 	storedProvider, err := q.GetProviderByID(context.Background(), repo.ToPgUUID(uuid.MustParse(providerID)))
 	require.NoError(t, err)
-	assert.Equal(t, "encrypted-provider-secret", storedProvider.ApiKeyEncrypted)
+	assert.NotEqual(t, "encrypted-provider-secret", storedProvider.ApiKeyEncrypted)
+	assert.NotContains(t, storedProvider.ApiKeyEncrypted, "encrypted-provider-secret")
+	decryptedProviderSecret, err := secretCodec.Decrypt(storedProvider.ApiKeyEncrypted)
+	require.NoError(t, err)
+	assert.Equal(t, "encrypted-provider-secret", decryptedProviderSecret)
 
 	updateProviderEmptySecret := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/providers/"+providerID, token, gin.H{
 		"name":              "phase3-provider-empty-secret",
@@ -338,7 +343,9 @@ func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
 	require.Equal(t, http.StatusOK, updateProviderEmptySecret.Code, updateProviderEmptySecret.Body.String())
 	storedProvider, err = q.GetProviderByID(context.Background(), repo.ToPgUUID(uuid.MustParse(providerID)))
 	require.NoError(t, err)
-	assert.Equal(t, "encrypted-provider-secret", storedProvider.ApiKeyEncrypted)
+	decryptedProviderSecret, err = secretCodec.Decrypt(storedProvider.ApiKeyEncrypted)
+	require.NoError(t, err)
+	assert.Equal(t, "encrypted-provider-secret", decryptedProviderSecret)
 
 	listProviders := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/providers", token, nil)
 	require.Equal(t, http.StatusOK, listProviders.Code, listProviders.Body.String())
@@ -679,7 +686,8 @@ func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3Management
 	invalidator := &fakeKeyCacheInvalidator{}
 	keyHandler := NewKeyHandler(q, invalidator)
 	auditHandler := NewAuditHandler(q)
-	providerHandler := NewProviderHandler(q)
+	secretCodec := keycrypto.NewSecretCodec("test-secret-material")
+	providerHandler := NewProviderHandler(q, secretCodec)
 	modelHandler := NewModelHandler(q)
 	priceHandler := NewPriceHandler(q)
 	budgetHandler := NewBudgetHandler(q)

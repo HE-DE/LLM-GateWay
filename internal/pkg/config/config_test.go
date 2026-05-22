@@ -19,6 +19,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 10080, cfg.Gateway.Port)
 	assert.Equal(t, 10086, cfg.Control.Port)
 	assert.Equal(t, 300, cfg.Worker.AggregatorInterval)
+	assert.Empty(t, cfg.Secret.EncryptionKey)
 }
 
 func TestLoad_Overrides(t *testing.T) {
@@ -49,6 +50,7 @@ func TestLoad_EnvOverrides(t *testing.T) {
 	t.Setenv("LLM_GATEWAY_BOOTSTRAP_ADMIN_USERNAME", "root")
 	t.Setenv("LLM_GATEWAY_BOOTSTRAP_ADMIN_PASSWORD", "password123")
 	t.Setenv("LLM_GATEWAY_BOOTSTRAP_ADMIN_EMAIL", "root@example.com")
+	t.Setenv("LLM_GATEWAY_SECRET_ENCRYPTION_KEY", "secret-material")
 
 	cfg, err := Load("missing-config.yaml")
 	require.NoError(t, err)
@@ -60,4 +62,14 @@ func TestLoad_EnvOverrides(t *testing.T) {
 	assert.Equal(t, "root", cfg.Bootstrap.AdminUsername)
 	assert.Equal(t, "password123", cfg.Bootstrap.AdminPassword)
 	assert.Equal(t, "root@example.com", cfg.Bootstrap.AdminEmail)
+	assert.Equal(t, "secret-material", cfg.Secret.EncryptionKey)
+}
+
+func TestLoad_UsesDeepSeekAPIKeyAsLegacySecretMaterial(t *testing.T) {
+	t.Setenv("LLM_GATEWAY_DEEPSEEK_API_KEY", "legacy-material")
+
+	cfg, err := Load("missing-config.yaml")
+	require.NoError(t, err)
+
+	assert.Equal(t, "legacy-material", cfg.Secret.EncryptionKey)
 }

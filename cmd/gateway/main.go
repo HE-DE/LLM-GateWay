@@ -22,6 +22,7 @@ import (
 	"github.com/company/llm-gateway/internal/gateway/ratelimit"
 	"github.com/company/llm-gateway/internal/gateway/stats"
 	"github.com/company/llm-gateway/internal/pkg/config"
+	secretcrypto "github.com/company/llm-gateway/internal/pkg/crypto"
 	"github.com/company/llm-gateway/internal/pkg/log"
 	"github.com/company/llm-gateway/internal/pkg/server"
 	"github.com/company/llm-gateway/internal/provider/deepseek"
@@ -57,10 +58,15 @@ func run() error {
 	defer rdb.Close()
 
 	queryWrapper := repo.New(pool)
+	secretCodec := secretcrypto.NewSecretCodec(cfg.Secret.EncryptionKey)
 	gatewayHandler := gateway.NewHandler(gateway.Dependencies{
 		Store: queryWrapper,
-		ProviderFactory: func(row db.Provider) gateway.ProviderClient {
-			return deepseek.NewClient(row.BaseUrl, row.ApiKeyEncrypted, time.Duration(cfg.DeepSeek.Timeout)*time.Second)
+		ProviderFactory: func(row db.Provider) (gateway.ProviderClient, error) {
+			apiKey, err := secretCodec.Decrypt(row.ApiKeyEncrypted)
+			if err != nil {
+				return nil, err
+			}
+			return deepseek.NewClient(row.BaseUrl, apiKey, time.Duration(cfg.DeepSeek.Timeout)*time.Second), nil
 		},
 		RateLimiter:            ratelimit.NewRuntimeLimiter(rdb),
 		BudgetService:          budget.NewRuntimeService(queryWrapper, rdb),

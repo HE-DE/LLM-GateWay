@@ -22,9 +22,12 @@ type DeepSeekMock struct {
 	Server *httptest.Server
 	URL    string
 
-	mu       sync.Mutex
-	scenario string
-	calls    int
+	mu            sync.Mutex
+	scenario      string
+	calls         int
+	lastAuth      string
+	expectedAuth  string
+	rejectBadAuth bool
 }
 
 func NewDeepSeekMock(t *testing.T) *DeepSeekMock {
@@ -48,6 +51,19 @@ func (m *DeepSeekMock) Calls() int {
 	return m.calls
 }
 
+func (m *DeepSeekMock) ExpectAuthorization(value string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expectedAuth = value
+	m.rejectBadAuth = true
+}
+
+func (m *DeepSeekMock) LastAuthorization() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lastAuth
+}
+
 func (m *DeepSeekMock) ResetCalls() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -58,10 +74,17 @@ func (m *DeepSeekMock) handle(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.calls++
 	scenario := m.scenario
+	m.lastAuth = r.Header.Get("Authorization")
+	expectedAuth := m.expectedAuth
+	rejectBadAuth := m.rejectBadAuth
 	m.mu.Unlock()
 
 	if r.URL.Path != "/v1/chat/completions" {
 		http.NotFound(w, r)
+		return
+	}
+	if rejectBadAuth && r.Header.Get("Authorization") != expectedAuth {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
