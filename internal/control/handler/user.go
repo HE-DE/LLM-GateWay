@@ -49,11 +49,29 @@ func (h *UserHandler) Create(c *gin.Context) {
 		return
 	}
 
-	user, err := h.repo.CreateUser(c.Request.Context(), db.CreateUserParams{
-		Username:     req.Username,
-		Email:        req.Email,
-		PasswordHash: string(hash),
-		DisplayName:  req.DisplayName,
+	var user db.User
+	err = h.repo.InTx(c.Request.Context(), func(q *repo.Queries) error {
+		created, err := q.CreateUser(c.Request.Context(), db.CreateUserParams{
+			Username:     req.Username,
+			Email:        req.Email,
+			PasswordHash: string(hash),
+			DisplayName:  req.DisplayName,
+		})
+		if err != nil {
+			return err
+		}
+		role, err := q.GetRoleByName(c.Request.Context(), "user")
+		if err != nil {
+			return err
+		}
+		if err := q.AssignUserRole(c.Request.Context(), db.AssignUserRoleParams{
+			UserID: created.ID,
+			RoleID: role.ID,
+		}); err != nil {
+			return err
+		}
+		user = created
+		return nil
 	})
 	if err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "username or email already exists"})
@@ -61,7 +79,12 @@ func (h *UserHandler) Create(c *gin.Context) {
 	}
 
 	auditFromRequest(c, h.repo, "user.create", "user", repo.ToUUID(user.ID))
-	c.JSON(http.StatusCreated, userResponse(user))
+	resp, err := h.userResponseWithRoles(c.Request.Context(), user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	c.JSON(http.StatusCreated, resp)
 }
 
 func (h *UserHandler) List(c *gin.Context) {

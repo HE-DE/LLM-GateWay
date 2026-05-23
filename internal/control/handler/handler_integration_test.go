@@ -160,6 +160,7 @@ func TestUserRoleKeyAndAuditFlow(t *testing.T) {
 	require.NoError(t, json.Unmarshal(createUser.Body.Bytes(), &userBody))
 	userID := userBody["id"].(string)
 	assert.NotContains(t, createUser.Body.String(), "password_hash")
+	assert.Equal(t, []any{"user"}, userBody["roles"])
 
 	updateUser := performJSON(router, http.MethodPut, "/api/admin/users/"+userID, token, gin.H{
 		"email":        "alice-updated@example.com",
