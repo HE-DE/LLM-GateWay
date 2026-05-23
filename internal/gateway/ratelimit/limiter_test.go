@@ -70,6 +70,27 @@ func TestRecordTPMReturnsWhetherLimitExceeded(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, client.ttls["ratelimit:key:key-1:tpm:202605211002"])
 }
 
+func TestReserveTPMRejectsWithoutMutationAndAdjustsToActual(t *testing.T) {
+	client := newFakeRedis()
+	limiter := NewLimiter(client, time.Date(2026, 5, 21, 10, 2, 0, 0, time.UTC))
+
+	allowed, total, err := limiter.ReserveTPM(context.Background(), "key-1", 30, 100)
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.EqualValues(t, 30, total)
+	assert.EqualValues(t, 30, client.values["ratelimit:key:key-1:tpm:202605211002"])
+	assert.Equal(t, 2*time.Minute, client.ttls["ratelimit:key:key-1:tpm:202605211002"])
+
+	allowed, total, err = limiter.ReserveTPM(context.Background(), "key-1", 80, 100)
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.EqualValues(t, 0, total)
+	assert.EqualValues(t, 30, client.values["ratelimit:key:key-1:tpm:202605211002"])
+
+	require.NoError(t, limiter.AdjustTPM(context.Background(), "key-1", -20))
+	assert.EqualValues(t, 10, client.values["ratelimit:key:key-1:tpm:202605211002"])
+}
+
 type fakeRedis struct {
 	values map[string]int64
 	ttls   map[string]time.Duration
@@ -113,6 +134,18 @@ func (r *fakeRedis) Eval(ctx context.Context, script string, keys []string, args
 			return redis.NewCmdResult(int64(0), nil)
 		}
 		r.values[keys[0]]--
+		return redis.NewCmdResult(r.values[keys[0]], nil)
+	case reserveTPMScript:
+		tokens := args[0].(int64)
+		limit := args[1].(int64)
+		current := r.values[keys[0]]
+		if limit > 0 && current+tokens > limit {
+			return redis.NewCmdResult(int64(-1), nil)
+		}
+		r.values[keys[0]] += tokens
+		if current == 0 {
+			r.ttls[keys[0]] = time.Duration(args[2].(int)) * time.Second
+		}
 		return redis.NewCmdResult(r.values[keys[0]], nil)
 	default:
 		return redis.NewCmdResult(nil, nil)

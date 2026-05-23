@@ -22,16 +22,18 @@ const (
 var ErrInvalidFilters = errors.New("invalid usage filters")
 
 type Filters struct {
-	Preset     string
-	StartAt    time.Time
-	EndAt      time.Time
-	UserID     *uuid.UUID
-	KeyID      *uuid.UUID
-	ProviderID *uuid.UUID
-	ModelID    *uuid.UUID
-	GroupBy    string
-	Limit      int32
-	Offset     int32
+	Preset      string
+	StartAt     time.Time
+	EndAt       time.Time
+	UserID      *uuid.UUID
+	KeyID       *uuid.UUID
+	ProviderID  *uuid.UUID
+	ModelID     *uuid.UUID
+	Status      string
+	UsageSource string
+	GroupBy     string
+	Limit       int32
+	Offset      int32
 }
 
 type Store interface {
@@ -146,15 +148,17 @@ func (s *Service) Breakdown(ctx context.Context, filters Filters) ([]BreakdownIt
 		return nil, err
 	}
 	rows, err := s.q.UsageBreakdown(ctx, db.UsageBreakdownParams{
-		GroupBy:    filters.GroupBy,
-		StartAt:    pgTime(start),
-		EndAt:      pgTime(end),
-		UserID:     pgUUID(filters.UserID),
-		KeyID:      pgUUID(filters.KeyID),
-		ProviderID: pgUUID(filters.ProviderID),
-		ModelID:    pgUUID(filters.ModelID),
-		LimitRows:  normalizedLimit(filters.Limit),
-		OffsetRows: normalizedOffset(filters.Offset),
+		GroupBy:     filters.GroupBy,
+		StartAt:     pgTime(start),
+		EndAt:       pgTime(end),
+		UserID:      pgUUID(filters.UserID),
+		KeyID:       pgUUID(filters.KeyID),
+		ProviderID:  pgUUID(filters.ProviderID),
+		ModelID:     pgUUID(filters.ModelID),
+		Status:      optionalString(filters.Status),
+		UsageSource: optionalString(filters.UsageSource),
+		LimitRows:   normalizedLimit(filters.Limit),
+		OffsetRows:  normalizedOffset(filters.Offset),
 	})
 	if err != nil {
 		return nil, err
@@ -223,6 +227,8 @@ func (s *Service) summaryParams(filters Filters) (db.UsageSummaryParams, error) 
 		Column4:     pgUUID(filters.KeyID),
 		Column5:     pgUUID(filters.ProviderID),
 		Column6:     pgUUID(filters.ModelID),
+		Column7:     filters.Status,
+		Column8:     filters.UsageSource,
 	}, nil
 }
 
@@ -238,6 +244,8 @@ func (s *Service) dailyParams(filters Filters) (db.UsageDailyParams, error) {
 		Column4:     pgUUID(filters.KeyID),
 		Column5:     pgUUID(filters.ProviderID),
 		Column6:     pgUUID(filters.ModelID),
+		Column7:     filters.Status,
+		Column8:     filters.UsageSource,
 	}, nil
 }
 
@@ -253,6 +261,8 @@ func (s *Service) eventsParams(filters Filters) (db.ListUsageEventsFilteredParam
 		Column4:     pgUUID(filters.KeyID),
 		Column5:     pgUUID(filters.ProviderID),
 		Column6:     pgUUID(filters.ModelID),
+		Column7:     filters.Status,
+		Column8:     filters.UsageSource,
 		Limit:       normalizedLimit(filters.Limit),
 		Offset:      normalizedOffset(filters.Offset),
 	}, nil
@@ -347,6 +357,31 @@ func validGroupBy(value string) bool {
 	default:
 		return false
 	}
+}
+
+func ValidateStatus(value string) bool {
+	switch value {
+	case "", "success", "error", "interrupted", "timeout", "rejected":
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidateUsageSource(value string) bool {
+	switch value {
+	case "", "upstream", "estimated", "manual":
+		return true
+	default:
+		return false
+	}
+}
+
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func pgTime(t time.Time) pgtype.Timestamptz {

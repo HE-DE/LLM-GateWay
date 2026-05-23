@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -27,6 +28,7 @@ type AdminRateLimitConfig struct {
 	LimitPerMinute int64
 	Prefix         string
 	Now            func() time.Time
+	LimitProvider  func(context.Context) (int64, error)
 }
 
 type AdminRateLimiter struct {
@@ -51,19 +53,40 @@ func (l *AdminRateLimiter) Require(bucket string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		identifier := l.identifier(c, bucket)
 		key := l.cfg.Prefix + ":" + bucket + ":" + identifier + ":" + l.cfg.Now().UTC().Format("200601021504")
+		limit := l.limit(c.Request.Context())
 
 		count, err := l.redis.Eval(c.Request.Context(), adminRateLimitScript, []string{key}, int((2 * time.Minute).Seconds())).Int64()
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "admin_rate_limit_unavailable"})
 			return
 		}
-		if count > l.cfg.LimitPerMinute {
+		if count > limit {
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "admin_rate_limited"})
 			return
 		}
 
 		c.Next()
 	}
+}
+
+func (l *AdminRateLimiter) limit(ctx context.Context) int64 {
+	limit := l.cfg.LimitPerMinute
+	if l.cfg.LimitProvider == nil {
+		return limit
+	}
+	configured, err := l.cfg.LimitProvider(ctx)
+	if err != nil || configured <= 0 {
+		return limit
+	}
+	return configured
+}
+
+func JSONInt(value []byte) (int64, error) {
+	var n int64
+	if err := json.Unmarshal(value, &n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 func (l *AdminRateLimiter) identifier(c *gin.Context, bucket string) string {

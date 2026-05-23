@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -34,9 +35,10 @@ type RedisLoginLimiter struct {
 }
 
 type AuthHandler struct {
-	jwtMgr  *auth.JWTManager
-	repo    *repo.Queries
-	limiter *RedisLoginLimiter
+	jwtMgr         *auth.JWTManager
+	repo           *repo.Queries
+	limiter        *RedisLoginLimiter
+	sessionTimeout func(context.Context) (time.Duration, error)
 }
 
 func NewRedisLoginLimiter(rdb *redis.Client, threshold int64, ttl time.Duration) *RedisLoginLimiter {
@@ -53,6 +55,11 @@ func NewAuthHandler(r *repo.Queries, jwtMgr *auth.JWTManager, limiter *RedisLogi
 		jwtMgr:  jwtMgr,
 		limiter: limiter,
 	}
+}
+
+func (h *AuthHandler) WithSessionTimeout(provider func(context.Context) (time.Duration, error)) *AuthHandler {
+	h.sessionTimeout = provider
+	return h
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -116,7 +123,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		}
 	}
 
-	token, err := h.jwtMgr.Generate(user.ID, user.Username, roleNames)
+	jwtMgr := h.jwtMgr
+	if h.sessionTimeout != nil {
+		if timeout, err := h.sessionTimeout(c.Request.Context()); err == nil && timeout > 0 {
+			jwtMgr = auth.NewJWTManager(h.jwtMgr.Secret(), timeout)
+		}
+	}
+	token, err := jwtMgr.Generate(user.ID, user.Username, roleNames)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
@@ -127,6 +140,20 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		Username: user.Username,
 		UserID:   user.ID.String(),
 	})
+}
+
+func SessionTimeoutFromSetting(q *repo.Queries, fallback time.Duration) func(context.Context) (time.Duration, error) {
+	return func(ctx context.Context) (time.Duration, error) {
+		setting, err := q.GetSystemSetting(ctx, "web.session_timeout_minutes")
+		if err != nil {
+			return fallback, err
+		}
+		var minutes int64
+		if err := json.Unmarshal(setting.ConfigValue, &minutes); err != nil || minutes <= 0 {
+			return fallback, err
+		}
+		return time.Duration(minutes) * time.Minute, nil
+	}
 }
 
 func (h *AuthHandler) recordLoginFailure(ctx context.Context, username, ip string) {

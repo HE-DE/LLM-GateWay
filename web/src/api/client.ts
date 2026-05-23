@@ -136,6 +136,9 @@ export type VirtualKey = {
   status: string;
   expires_at?: string | null;
   created_at: string;
+  permissions?: KeyPermissionRequest;
+  model_ids?: string[];
+  allows_all_enabled_models?: boolean;
 };
 
 export type KeyPermissionRequest = {
@@ -310,6 +313,8 @@ export type UsageFilters = {
   key_id?: string;
   provider_id?: string;
   model_id?: string;
+  status?: string;
+  usage_source?: string;
   group_by?: string;
   limit?: number;
   offset?: number;
@@ -385,7 +390,7 @@ export type ExportTask = {
 };
 
 export type CreateExportRequest = {
-  type: "usage_summary";
+  type: "usage_summary" | "usage_events" | "budget_report";
   preset: string;
   start_at?: string;
   end_at?: string;
@@ -393,6 +398,8 @@ export type CreateExportRequest = {
   key_id?: string;
   provider_id?: string;
   model_id?: string;
+  status?: string;
+  usage_source?: string;
 };
 
 export function createExport(body: CreateExportRequest): Promise<ExportTask> {

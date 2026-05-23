@@ -252,10 +252,10 @@ func TestExportCreateValidatesRequest(t *testing.T) {
 		body string
 	}{
 		{name: "type", body: `{"type":"prompt_dump","preset":"7d"}`},
-		{name: "unsupported worker type", body: `{"type":"usage_events","preset":"7d"}`},
-		{name: "unsupported budget report", body: `{"type":"budget_report","preset":"7d"}`},
 		{name: "preset", body: `{"type":"usage_summary","preset":"all_time"}`},
 		{name: "filters", body: `{"type":"usage_summary","preset":"7d","user_id":"bad"}`},
+		{name: "status", body: `{"type":"usage_events","preset":"7d","status":"bad"}`},
+		{name: "usage_source", body: `{"type":"usage_events","preset":"7d","usage_source":"prompt"}`},
 		{name: "range days", body: `{"type":"usage_summary","preset":"custom","start_at":"2025-01-01T00:00:00Z","end_at":"2026-05-21T00:00:00Z"}`},
 	}
 	for _, tc := range cases {
@@ -277,6 +277,22 @@ func TestExportCreateValidatesRequest(t *testing.T) {
 	router, token, _ = setupExportRouter(store, "admin")
 	w = performExportJSON(router, http.MethodPost, "/api/admin/exports", token, `{"type":"usage_summary","preset":"year"}`)
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+func TestExportCreateAcceptsAllSupportedTypes(t *testing.T) {
+	for _, exportType := range []string{"usage_summary", "usage_events", "budget_report"} {
+		t.Run(exportType, func(t *testing.T) {
+			store := newFakeExportDB()
+			router, token, _ := setupExportRouter(store, "admin")
+
+			w := performExportJSON(router, http.MethodPost, "/api/admin/exports", token, `{"type":"`+exportType+`","preset":"7d","status":"success","usage_source":"upstream"}`)
+
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"type":"`+exportType+`"`)
+			assert.Contains(t, w.Body.String(), `"status":"success"`)
+			assert.Contains(t, w.Body.String(), `"usage_source":"upstream"`)
+		})
+	}
 }
 
 func TestExportListAndGetReturnCreatorTaskMetadata(t *testing.T) {

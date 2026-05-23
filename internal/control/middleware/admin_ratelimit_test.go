@@ -36,6 +36,44 @@ func TestAdminRateLimiterBlocksAfterLimit(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, perform(router, "/ok").Code)
 }
 
+func TestAdminRateLimiterUsesRuntimeLimitProviderAndFallsBack(t *testing.T) {
+	rdb := newFakeAdminRedis()
+	limit := int64(1)
+	limiter := NewAdminRateLimiter(rdb, AdminRateLimitConfig{
+		LimitPerMinute: 3,
+		Prefix:         "admin:ratelimit:test",
+		Now:            fixedAdminRateLimitTime,
+		LimitProvider: func(context.Context) (int64, error) {
+			return limit, nil
+		},
+	})
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", "user-1") })
+	router.Use(limiter.Require("user"))
+	router.GET("/ok", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	assert.Equal(t, http.StatusNoContent, perform(router, "/ok").Code)
+	assert.Equal(t, http.StatusTooManyRequests, perform(router, "/ok").Code)
+
+	rdb = newFakeAdminRedis()
+	limiter = NewAdminRateLimiter(rdb, AdminRateLimitConfig{
+		LimitPerMinute: 2,
+		Prefix:         "admin:ratelimit:fallback",
+		Now:            fixedAdminRateLimitTime,
+		LimitProvider: func(context.Context) (int64, error) {
+			return 0, errors.New("db unavailable")
+		},
+	})
+	router = gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", "user-1") })
+	router.Use(limiter.Require("user"))
+	router.GET("/ok", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	assert.Equal(t, http.StatusNoContent, perform(router, "/ok").Code)
+	assert.Equal(t, http.StatusNoContent, perform(router, "/ok").Code)
+	assert.Equal(t, http.StatusTooManyRequests, perform(router, "/ok").Code)
+}
+
 func TestAdminRateLimiterSetsTwoMinuteTTLOnFirstIncrement(t *testing.T) {
 	rdb := newFakeAdminRedis()
 	limiter := NewAdminRateLimiter(rdb, AdminRateLimitConfig{

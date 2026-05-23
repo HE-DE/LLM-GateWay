@@ -235,6 +235,22 @@ func TestPhase3ManagementUsersAndKeys(t *testing.T) {
 	assert.False(t, bytes.Contains(listKeys.Body.Bytes(), []byte(originalPlaintext)), "key list exposed original plaintext key")
 	assert.False(t, bytes.Contains(listKeys.Body.Bytes(), []byte(originalKey.KeyHash)), "key list exposed original key hash")
 	assert.NotContains(t, listKeys.Body.String(), "key_hash")
+	var listedKeys []map[string]any
+	require.NoError(t, json.Unmarshal(listKeys.Body.Bytes(), &listedKeys))
+	var listedOriginal map[string]any
+	for _, item := range listedKeys {
+		if item["id"] == keyID {
+			listedOriginal = item
+			break
+		}
+	}
+	require.NotNil(t, listedOriginal)
+	permissions := listedOriginal["permissions"].(map[string]any)
+	assert.Equal(t, float64(7), permissions["rpm_limit"])
+	assert.Equal(t, float64(7000), permissions["tpm_limit"])
+	assert.Equal(t, false, permissions["allow_streaming"])
+	assert.Equal(t, []any{repo.ToUUID(modelID).String()}, listedOriginal["model_ids"])
+	assert.Equal(t, false, listedOriginal["allows_all_enabled_models"])
 
 	rotateKey := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/keys/"+keyID+"/rotate", token, gin.H{
 		"name": "phase3-bob-key-rotated-custom",
@@ -605,6 +621,8 @@ func TestPhase3AdminRateLimitUsesRealRedisWithoutGatewayPrefix(t *testing.T) {
 	limits := phase3ManagementRouterLimits{AdminPerMinute: 2}
 	router, q, rawDB, _ := setupPhase3ManagementRouterWithLimits(t, limits)
 	user := testutil.SeedUser(t, q.Queries, "root-phase3-rate-limit", "password123", "super_admin")
+	_, err := rawDB.Exec(context.Background(), `UPDATE system_settings SET config_value = '2'::jsonb WHERE config_key = 'admin.rate_limit_per_minute'`)
+	require.NoError(t, err)
 	token := loginSettingsIntegration(t, router, "root-phase3-rate-limit", "password123")
 
 	first := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
@@ -634,6 +652,32 @@ func TestPhase3AdminRateLimitUsesRealRedisWithoutGatewayPrefix(t *testing.T) {
 	assert.NotEqual(t, adminKeys[0], gatewayKeys[0])
 }
 
+func TestPhase3RuntimeSettingsAffectAdminRateLimitAndNewLoginTokens(t *testing.T) {
+	limits := phase3ManagementRouterLimits{AdminPerMinute: 5, SessionTimeout: time.Hour}
+	router, q, rawDB, jwtMgr := setupPhase3ManagementRouterWithLimits(t, limits)
+	user := testutil.SeedUser(t, q.Queries, "root-phase3-runtime-settings", "password123", "super_admin")
+	_, err := rawDB.Exec(context.Background(), `UPDATE system_settings SET config_value = '1'::jsonb WHERE config_key = 'admin.rate_limit_per_minute'`)
+	require.NoError(t, err)
+	_, err = rawDB.Exec(context.Background(), `UPDATE system_settings SET config_value = '2'::jsonb WHERE config_key = 'web.session_timeout_minutes'`)
+	require.NoError(t, err)
+
+	token := loginSettingsIntegration(t, router, "root-phase3-runtime-settings", "password123")
+	claims, err := jwtMgr.Validate(token)
+	require.NoError(t, err)
+	require.NotNil(t, claims.ExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(2*time.Minute), claims.ExpiresAt.Time, 10*time.Second)
+
+	first := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	limited := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusTooManyRequests, limited.Code, limited.Body.String())
+
+	adminPattern := "admin:ratelimit:user:" + repo.ToUUID(user.ID).String() + ":*"
+	adminKeys, err := rawDB.RedisKeys(context.Background(), adminPattern)
+	require.NoError(t, err)
+	require.Len(t, adminKeys, 1)
+}
+
 type settingsIntegrationDB interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	Query(context.Context, string, ...any) (pgx.Rows, error)
@@ -661,6 +705,7 @@ func (db phase3ManagementDB) AllowGatewayRPM(ctx context.Context, keyID string, 
 
 type phase3ManagementRouterLimits struct {
 	AdminPerMinute int64
+	SessionTimeout time.Duration
 }
 
 func fixedPhase3RateLimitTime() time.Time {
@@ -679,8 +724,13 @@ func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3Management
 	testutil.RunMigrations(t, containers.Pool)
 
 	q := repo.New(containers.Pool)
-	jwtMgr := auth.NewJWTManager("test-secret", time.Hour)
-	authHandler := NewAuthHandler(q, jwtMgr, NewRedisLoginLimiter(containers.Redis, 5, 15*time.Minute))
+	sessionTimeout := limits.SessionTimeout
+	if sessionTimeout == 0 {
+		sessionTimeout = time.Hour
+	}
+	jwtMgr := auth.NewJWTManager("test-secret", sessionTimeout)
+	authHandler := NewAuthHandler(q, jwtMgr, NewRedisLoginLimiter(containers.Redis, 5, 15*time.Minute)).
+		WithSessionTimeout(SessionTimeoutFromSetting(q, sessionTimeout))
 	userHandler := NewUserHandler(q)
 	roleHandler := NewRoleHandler(q)
 	invalidator := &fakeKeyCacheInvalidator{}
@@ -699,6 +749,13 @@ func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3Management
 	adminLimiter := controlmw.NewAdminRateLimiter(containers.Redis, controlmw.AdminRateLimitConfig{
 		LimitPerMinute: adminPerMinute,
 		Now:            fixedPhase3RateLimitTime,
+		LimitProvider: func(ctx context.Context) (int64, error) {
+			setting, err := q.GetSystemSetting(ctx, "admin.rate_limit_per_minute")
+			if err != nil {
+				return 0, err
+			}
+			return controlmw.JSONInt(setting.ConfigValue)
+		},
 	})
 	gatewayLimiter := gatewayratelimit.NewLimiter(containers.Redis, fixedPhase3RateLimitTime())
 

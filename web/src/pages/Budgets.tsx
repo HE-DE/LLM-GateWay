@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import { createBudget, listBudgets, updateBudget, type Budget, type BudgetRequest } from "../api/client";
@@ -25,7 +25,7 @@ export default function Budgets() {
   const [filter, setFilter] = useState({ target_type: "", target_id: "", is_active: "" });
   const [toggleTarget, setToggleTarget] = useState<Budget | null>(null);
 
-  const loadBudgets = async () => {
+  const loadBudgets = useCallback(async () => {
     setError("");
     try {
       setBudgets(await listBudgets({
@@ -36,11 +36,14 @@ export default function Budgets() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load budgets");
     }
-  };
+  }, [filter.is_active, filter.target_id, filter.target_type]);
 
   useEffect(() => {
-    void loadBudgets();
-  }, [filter.target_type, filter.target_id, filter.is_active]);
+    const timeout = window.setTimeout(() => {
+      void loadBudgets();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadBudgets]);
 
   const saveBudget = async (event: React.FormEvent) => {
     event.preventDefault();

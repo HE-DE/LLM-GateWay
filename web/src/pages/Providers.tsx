@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import { createProvider, listProviders, updateProvider, type Provider, type ProviderRequest } from "../api/client";
@@ -23,18 +23,21 @@ export default function Providers() {
   const [form, setForm] = useState<ProviderRequest>(emptyForm);
   const [statusTarget, setStatusTarget] = useState<Provider | null>(null);
 
-  const loadProviders = async () => {
+  const loadProviders = useCallback(async () => {
     setError("");
     try {
       setProviders(await listProviders());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load providers");
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadProviders();
-  }, []);
+    const timeout = window.setTimeout(() => {
+      void loadProviders();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadProviders]);
 
   const startCreate = () => {
     setEditingId("");

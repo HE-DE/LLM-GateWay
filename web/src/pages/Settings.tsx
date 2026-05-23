@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { listSettings, updateSetting, type SystemSetting } from "../api/client";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -18,18 +18,21 @@ export default function Settings() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState("");
 
-  const loadSettings = async () => {
+  const loadSettings = useCallback(async () => {
     setError("");
     try {
       setSettings(await listSettings());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadSettings();
-  }, []);
+    const timeout = window.setTimeout(() => {
+      void loadSettings();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadSettings]);
 
   const startEdit = (setting: SystemSetting) => {
     setError("");

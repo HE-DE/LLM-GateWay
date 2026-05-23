@@ -48,6 +48,13 @@ func TestPhase3UsageQueries(t *testing.T) {
 	assert.Equal(t, float64(60), summaryBody["total_tokens"])
 	assert.NotContains(t, strings.ToLower(summary.Body.String()), "prompt")
 
+	filteredSummary := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/summary?"+customRange+"&status=success&usage_source=upstream", token, nil)
+	require.Equal(t, http.StatusOK, filteredSummary.Code, filteredSummary.Body.String())
+	var filteredSummaryBody map[string]any
+	require.NoError(t, json.Unmarshal(filteredSummary.Body.Bytes(), &filteredSummaryBody))
+	assert.Equal(t, float64(1), filteredSummaryBody["request_count"])
+	assert.Equal(t, float64(1), filteredSummaryBody["success_count"])
+
 	daily := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/daily?"+customRange, token, nil)
 	require.Equal(t, http.StatusOK, daily.Code, daily.Body.String())
 	var dailyRows []map[string]any
@@ -63,6 +70,13 @@ func TestPhase3UsageQueries(t *testing.T) {
 	require.NoError(t, json.Unmarshal(filteredDaily.Body.Bytes(), &filteredDailyRows))
 	require.Len(t, filteredDailyRows, 1)
 	assert.Equal(t, float64(2), filteredDailyRows[0]["request_count"])
+
+	filteredDailyByStatus := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/daily?"+customRange+"&status=error&usage_source=estimated", token, nil)
+	require.Equal(t, http.StatusOK, filteredDailyByStatus.Code, filteredDailyByStatus.Body.String())
+	var filteredDailyByStatusRows []map[string]any
+	require.NoError(t, json.Unmarshal(filteredDailyByStatus.Body.Bytes(), &filteredDailyByStatusRows))
+	require.Len(t, filteredDailyByStatusRows, 1)
+	assert.Equal(t, float64(1), filteredDailyByStatusRows[0]["request_count"])
 
 	breakdown := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?"+customRange+"&group_by=model", token, nil)
 	require.Equal(t, http.StatusOK, breakdown.Code, breakdown.Body.String())
@@ -81,8 +95,20 @@ func TestPhase3UsageQueries(t *testing.T) {
 	assert.Equal(t, "usage-query-provider", filteredBreakdownRows[0]["group_name"])
 	assert.Equal(t, float64(2), filteredBreakdownRows[0]["request_count"])
 
+	filteredBreakdownByStatus := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?"+customRange+"&group_by=status&status=error&usage_source=estimated", token, nil)
+	require.Equal(t, http.StatusOK, filteredBreakdownByStatus.Code, filteredBreakdownByStatus.Body.String())
+	var filteredBreakdownByStatusRows []map[string]any
+	require.NoError(t, json.Unmarshal(filteredBreakdownByStatus.Body.Bytes(), &filteredBreakdownByStatusRows))
+	require.Len(t, filteredBreakdownByStatusRows, 1)
+	assert.Equal(t, "error", filteredBreakdownByStatusRows[0]["group_name"])
+	assert.Equal(t, float64(1), filteredBreakdownByStatusRows[0]["request_count"])
+
 	invalidBreakdown := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?group_by=prompt", token, nil)
 	require.Equal(t, http.StatusBadRequest, invalidBreakdown.Code, invalidBreakdown.Body.String())
+	invalidStatus := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?status=bad", token, nil)
+	require.Equal(t, http.StatusBadRequest, invalidStatus.Code, invalidStatus.Body.String())
+	invalidUsageSource := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?usage_source=prompt", token, nil)
+	require.Equal(t, http.StatusBadRequest, invalidUsageSource.Code, invalidUsageSource.Body.String())
 
 	events := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?"+customRange+filterQuery+"&limit=999", token, nil)
 	require.Equal(t, http.StatusOK, events.Code, events.Body.String())
@@ -99,6 +125,14 @@ func TestPhase3UsageQueries(t *testing.T) {
 		assert.Equal(t, repo.ToUUID(provider.ID).String(), row["provider_id"])
 		assert.Equal(t, repo.ToUUID(model.ID).String(), row["model_id"])
 	}
+
+	filteredEvents := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?"+customRange+"&status=error&usage_source=estimated", token, nil)
+	require.Equal(t, http.StatusOK, filteredEvents.Code, filteredEvents.Body.String())
+	var filteredEventRows []map[string]any
+	require.NoError(t, json.Unmarshal(filteredEvents.Body.Bytes(), &filteredEventRows))
+	require.Len(t, filteredEventRows, 1)
+	assert.Equal(t, "error", filteredEventRows[0]["request_status"])
+	assert.Equal(t, "estimated", filteredEventRows[0]["usage_source"])
 }
 
 func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.Provider, db.Model, db.VirtualKey) {
@@ -135,14 +169,21 @@ func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.P
 func seedUsageQueryEvents(t *testing.T, q *repo.Queries, rawDB settingsIntegrationDB, userID, keyID, providerID, modelID pgtype.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	for _, status := range []string{"success", "error"} {
+	for _, row := range []struct {
+		status      string
+		source      string
+		isEstimated bool
+	}{
+		{status: "success", source: "upstream", isEstimated: false},
+		{status: "error", source: "estimated", isEstimated: true},
+	} {
 		event, err := q.InsertUsageEvent(ctx, db.InsertUsageEventParams{
-			RequestID:            "usage-query-req-" + status,
+			RequestID:            "usage-query-req-" + row.status,
 			UserID:               userID,
 			KeyID:                keyID,
 			ProviderID:           providerID,
 			ModelID:              modelID,
-			RequestStatus:        status,
+			RequestStatus:        row.status,
 			InputTokens:          10,
 			OutputTokens:         20,
 			TotalTokens:          30,
@@ -152,8 +193,8 @@ func seedUsageQueryEvents(t *testing.T, q *repo.Queries, rawDB settingsIntegrati
 			InternalCost:         numericForTest(t, "0.20"),
 			Currency:             "CNY",
 			LatencyMs:            100,
-			UsageSource:          "upstream",
-			IsEstimated:          false,
+			UsageSource:          row.source,
+			IsEstimated:          row.isEstimated,
 			ReconciliationStatus: "pending",
 			IsStreaming:          false,
 			StreamInterrupted:    false,

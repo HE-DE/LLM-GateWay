@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { listAudit, type AuditLog } from "../api/client";
 
@@ -16,7 +16,7 @@ export default function Audit() {
   const [page, setPage] = useState(0);
   const [error, setError] = useState("");
 
-  const loadAudit = async () => {
+  const loadAudit = useCallback(async () => {
     setError("");
     try {
       setLogs(
@@ -33,15 +33,14 @@ export default function Audit() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load audit logs");
     }
-  };
-
-  useEffect(() => {
-    void loadAudit();
   }, [action, actorId, endAt, page, startAt, targetType]);
 
   useEffect(() => {
-    setPage(0);
-  }, [action, actorId, endAt, startAt, targetType]);
+    const timeout = window.setTimeout(() => {
+      void loadAudit();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadAudit]);
 
   return (
     <div className="space-y-5">
@@ -56,11 +55,11 @@ export default function Audit() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <input className={inputClass} placeholder="Actor ID" value={actorId} onChange={(event) => setActorId(event.target.value)} />
-          <input className={inputClass} placeholder="Action" value={action} onChange={(event) => setAction(event.target.value)} />
-          <input className={inputClass} placeholder="Target type" value={targetType} onChange={(event) => setTargetType(event.target.value)} />
-          <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} />
-          <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} />
+          <input className={inputClass} placeholder="Actor ID" value={actorId} onChange={(event) => { setActorId(event.target.value); setPage(0); }} />
+          <input className={inputClass} placeholder="Action" value={action} onChange={(event) => { setAction(event.target.value); setPage(0); }} />
+          <input className={inputClass} placeholder="Target type" value={targetType} onChange={(event) => { setTargetType(event.target.value); setPage(0); }} />
+          <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => { setStartAt(event.target.value); setPage(0); }} />
+          <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => { setEndAt(event.target.value); setPage(0); }} />
         </div>
       </section>
 

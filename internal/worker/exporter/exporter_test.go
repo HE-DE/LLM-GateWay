@@ -39,6 +39,82 @@ func TestCSVWriterHeaderOrder(t *testing.T) {
 	}, rows[0])
 }
 
+func TestCSVWriterUsageEventsHeaderOrderAndSensitiveOmissions(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewCSVWriter(&buf)
+	row := UsageEventRow{
+		CreatedAt:    time.Date(2026, 5, 21, 10, 0, 0, 0, time.UTC),
+		RequestID:    "req-1",
+		UserID:       uuid.New(),
+		UserName:     "alice",
+		KeyID:        uuid.New(),
+		KeyName:      "prod",
+		KeyPrefix:    "test-key-prefix-0001",
+		Provider:     "deepseek",
+		Model:        "deepseek-chat",
+		Status:       "success",
+		InputTokens:  3,
+		OutputTokens: 5,
+		TotalTokens:  8,
+		InternalCost: "0.01",
+		UpstreamCost: "0.01",
+		Currency:     "CNY",
+		LatencyMs:    100,
+		UsageSource:  "upstream",
+	}
+
+	require.NoError(t, w.WriteUsageEventsHeader())
+	require.NoError(t, w.WriteUsageEventRow(row))
+	require.NoError(t, w.Close())
+
+	rows, err := csv.NewReader(strings.NewReader(buf.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, []string{
+		"created_at", "request_id", "user_id", "user_name", "key_id", "key_name", "masked_key",
+		"provider", "model", "status", "error_type", "input_tokens", "output_tokens", "total_tokens",
+		"upstream_cost", "internal_cost", "currency", "latency_ms", "usage_source", "is_estimated", "is_streaming",
+	}, rows[0])
+	assert.Equal(t, "test...0001", rows[1][6])
+	body := buf.String()
+	assert.NotContains(t, body, "test-key-prefix-0001")
+	assert.NotContains(t, strings.ToLower(body), "prompt")
+	assert.NotContains(t, strings.ToLower(body), "response")
+	assert.NotContains(t, strings.ToLower(body), "authorization")
+	assert.NotContains(t, strings.ToLower(body), "secret")
+}
+
+func TestCSVWriterBudgetReportHeaderOrder(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewCSVWriter(&buf)
+	require.NoError(t, w.WriteBudgetReportHeader())
+	require.NoError(t, w.WriteBudgetReportRow(BudgetReportRow{
+		PolicyID:       uuid.New(),
+		Name:           "global",
+		TargetType:     "global",
+		TargetName:     "global",
+		Period:         "daily",
+		LimitTokens:    "100",
+		LimitCurrency:  "1.00",
+		ActualTokens:   20,
+		ActualCost:     "0.02",
+		Currency:       "CNY",
+		ActionOnExceed: "block",
+		IsActive:       true,
+		Status:         "active",
+	}))
+	require.NoError(t, w.Close())
+
+	rows, err := csv.NewReader(strings.NewReader(buf.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, []string{
+		"policy_id", "name", "target_type", "target_id", "target_name", "period",
+		"limit_tokens", "limit_currency", "actual_tokens", "actual_cost", "currency",
+		"action_on_exceed", "is_active", "status",
+	}, rows[0])
+}
+
 func TestCSVWriterMasksKeysAndOmitsPromptAndResponseContent(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewCSVWriter(&buf)
@@ -151,6 +227,84 @@ func TestExporterClaimsTaskWritesCSVAndCompletesTask(t *testing.T) {
 	assert.Contains(t, string(body), "test...0001")
 	assert.NotContains(t, string(body), "test-key-prefix-0001")
 	assert.Empty(t, findFiles(t, dir, "*.tmp"))
+}
+
+func TestExporterWritesUsageEventsCSV(t *testing.T) {
+	store := newFakeStore()
+	query := &fakeUsageQuery{eventRows: []UsageEventRow{{
+		CreatedAt:    time.Date(2026, 5, 21, 10, 0, 0, 0, time.UTC),
+		RequestID:    "req-usage-event",
+		UserID:       uuid.New(),
+		UserName:     "alice",
+		KeyID:        uuid.New(),
+		KeyName:      "prod",
+		KeyPrefix:    "test-key-prefix-0001",
+		Provider:     "deepseek",
+		Model:        "deepseek-chat",
+		Status:       "success",
+		InputTokens:  3,
+		OutputTokens: 5,
+		TotalTokens:  8,
+		UpstreamCost: "0.01",
+		InternalCost: "0.02",
+		Currency:     "CNY",
+		LatencyMs:    120,
+		UsageSource:  "upstream",
+	}}}
+	dir := t.TempDir()
+	store.claimed = taskForTest(uuid.New(), `{"type":"usage_events","preset":"custom","start_at":"2026-05-21T00:00:00Z","end_at":"2026-05-22T00:00:00Z","status":"success","usage_source":"upstream","max_rows":100}`)
+	exp := New(store, query, Config{Directory: dir, Now: fixedNow})
+
+	processed, err := exp.RunOnce(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, processed)
+	require.NotNil(t, store.completed)
+	assert.Equal(t, int32(1), *store.completed.RecordCount)
+	assert.Equal(t, "success", query.filters.Status)
+	assert.Equal(t, "upstream", query.filters.UsageSource)
+
+	body, err := os.ReadFile(*store.completed.FilePath)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "created_at,request_id,user_id")
+	assert.Contains(t, string(body), "test...0001")
+	assert.NotContains(t, string(body), "test-key-prefix-0001")
+	assert.NotContains(t, strings.ToLower(string(body)), "prompt")
+	assert.NotContains(t, strings.ToLower(string(body)), "response")
+}
+
+func TestExporterWritesBudgetReportCSV(t *testing.T) {
+	store := newFakeStore()
+	query := &fakeUsageQuery{budgetRows: []BudgetReportRow{{
+		PolicyID:       uuid.New(),
+		Name:           "key budget",
+		TargetType:     "key",
+		TargetID:       uuid.NewString(),
+		TargetName:     "prod",
+		Period:         "daily",
+		LimitTokens:    "1000",
+		LimitCurrency:  "1.00",
+		ActualTokens:   12,
+		ActualCost:     "0.02",
+		Currency:       "CNY",
+		ActionOnExceed: "block",
+		IsActive:       true,
+		Status:         "active",
+	}}}
+	dir := t.TempDir()
+	store.claimed = taskForTest(uuid.New(), `{"type":"budget_report","preset":"custom","start_at":"2026-05-21T00:00:00Z","end_at":"2026-05-22T00:00:00Z","max_rows":100}`)
+	exp := New(store, query, Config{Directory: dir, Now: fixedNow})
+
+	processed, err := exp.RunOnce(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, processed)
+	require.NotNil(t, store.completed)
+	assert.Equal(t, int32(1), *store.completed.RecordCount)
+
+	body, err := os.ReadFile(*store.completed.FilePath)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "policy_id,name,target_type")
+	assert.Contains(t, string(body), "key budget")
+	assert.NotContains(t, strings.ToLower(string(body)), "redis")
 }
 
 func TestExporterMarksTaskFailedWithShortError(t *testing.T) {
@@ -301,13 +455,17 @@ func (f *fakeStore) GetSystemSetting(context.Context, string) (db.SystemSetting,
 
 type fakeUsageQuery struct {
 	rows                 []UsageRow
+	eventRows            []UsageEventRow
+	budgetRows           []BudgetReportRow
 	err                  error
+	filters              UsageFilters
 	beforeRows           func()
 	checkAfterFirstRow   func()
 	checkedAfterFirstRow bool
 }
 
-func (f *fakeUsageQuery) ExportUsage(_ context.Context, _ UsageFilters, write func(UsageRow) error) error {
+func (f *fakeUsageQuery) ExportUsage(_ context.Context, filters UsageFilters, write func(UsageRow) error) error {
+	f.filters = filters
 	if f.err != nil {
 		return f.err
 	}
@@ -321,6 +479,32 @@ func (f *fakeUsageQuery) ExportUsage(_ context.Context, _ UsageFilters, write fu
 		if i == 0 && f.checkAfterFirstRow != nil {
 			f.checkAfterFirstRow()
 			f.checkedAfterFirstRow = true
+		}
+	}
+	return nil
+}
+
+func (f *fakeUsageQuery) ExportUsageEvents(_ context.Context, filters UsageFilters, write func(UsageEventRow) error) error {
+	f.filters = filters
+	if f.err != nil {
+		return f.err
+	}
+	for _, row := range f.eventRows {
+		if err := write(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeUsageQuery) ExportBudgetReport(_ context.Context, filters UsageFilters, write func(BudgetReportRow) error) error {
+	f.filters = filters
+	if f.err != nil {
+		return f.err
+	}
+	for _, row := range f.budgetRows {
+		if err := write(row); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -250,8 +250,10 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
   AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 ORDER BY created_at DESC
-LIMIT $7 OFFSET $8
+LIMIT $9 OFFSET $10
 `
 
 type ListUsageEventsFilteredParams struct {
@@ -261,6 +263,8 @@ type ListUsageEventsFilteredParams struct {
 	Column4     pgtype.UUID        `json:"column_4"`
 	Column5     pgtype.UUID        `json:"column_5"`
 	Column6     pgtype.UUID        `json:"column_6"`
+	Column7     string             `json:"column_7"`
+	Column8     string             `json:"column_8"`
 	Limit       int32              `json:"limit"`
 	Offset      int32              `json:"offset"`
 }
@@ -300,6 +304,8 @@ func (q *Queries) ListUsageEventsFiltered(ctx context.Context, arg ListUsageEven
 		arg.Column4,
 		arg.Column5,
 		arg.Column6,
+		arg.Column7,
+		arg.Column8,
 		arg.Limit,
 		arg.Offset,
 	)
@@ -381,7 +387,13 @@ DO UPDATE SET
     total_tokens = daily_aggregates.total_tokens + EXCLUDED.total_tokens,
     upstream_cost = daily_aggregates.upstream_cost + EXCLUDED.upstream_cost,
     internal_cost = daily_aggregates.internal_cost + EXCLUDED.internal_cost,
-    avg_latency_ms = EXCLUDED.avg_latency_ms,
+    avg_latency_ms = (
+        (
+            daily_aggregates.avg_latency_ms::bigint * daily_aggregates.request_count::bigint
+        ) + (
+            EXCLUDED.avg_latency_ms::bigint * EXCLUDED.request_count::bigint
+        )
+    ) / NULLIF(daily_aggregates.request_count + EXCLUDED.request_count, 0),
     estimated_count = daily_aggregates.estimated_count + EXCLUDED.estimated_count,
     updated_at = now()
 `
@@ -460,21 +472,25 @@ WHERE usage_events.created_at >= $2 AND usage_events.created_at < $3
   AND ($5::uuid IS NULL OR usage_events.key_id = $5)
   AND ($6::uuid IS NULL OR usage_events.provider_id = $6)
   AND ($7::uuid IS NULL OR usage_events.model_id = $7)
+  AND ($8::text IS NULL OR usage_events.request_status = $8::text)
+  AND ($9::text IS NULL OR usage_events.usage_source = $9::text)
 GROUP BY 1, 2
 ORDER BY request_count DESC, group_name ASC
-LIMIT $9 OFFSET $8
+LIMIT $11 OFFSET $10
 `
 
 type UsageBreakdownParams struct {
-	GroupBy    string             `json:"group_by"`
-	StartAt    pgtype.Timestamptz `json:"start_at"`
-	EndAt      pgtype.Timestamptz `json:"end_at"`
-	UserID     pgtype.UUID        `json:"user_id"`
-	KeyID      pgtype.UUID        `json:"key_id"`
-	ProviderID pgtype.UUID        `json:"provider_id"`
-	ModelID    pgtype.UUID        `json:"model_id"`
-	OffsetRows int32              `json:"offset_rows"`
-	LimitRows  int32              `json:"limit_rows"`
+	GroupBy     string             `json:"group_by"`
+	StartAt     pgtype.Timestamptz `json:"start_at"`
+	EndAt       pgtype.Timestamptz `json:"end_at"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	KeyID       pgtype.UUID        `json:"key_id"`
+	ProviderID  pgtype.UUID        `json:"provider_id"`
+	ModelID     pgtype.UUID        `json:"model_id"`
+	Status      *string            `json:"status"`
+	UsageSource *string            `json:"usage_source"`
+	OffsetRows  int32              `json:"offset_rows"`
+	LimitRows   int32              `json:"limit_rows"`
 }
 
 type UsageBreakdownRow struct {
@@ -500,6 +516,8 @@ func (q *Queries) UsageBreakdown(ctx context.Context, arg UsageBreakdownParams) 
 		arg.KeyID,
 		arg.ProviderID,
 		arg.ModelID,
+		arg.Status,
+		arg.UsageSource,
 		arg.OffsetRows,
 		arg.LimitRows,
 	)
@@ -551,6 +569,8 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
   AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 GROUP BY 1
 ORDER BY 1 ASC
 `
@@ -562,6 +582,8 @@ type UsageDailyParams struct {
 	Column4     pgtype.UUID        `json:"column_4"`
 	Column5     pgtype.UUID        `json:"column_5"`
 	Column6     pgtype.UUID        `json:"column_6"`
+	Column7     string             `json:"column_7"`
+	Column8     string             `json:"column_8"`
 }
 
 type UsageDailyRow struct {
@@ -585,6 +607,8 @@ func (q *Queries) UsageDaily(ctx context.Context, arg UsageDailyParams) ([]Usage
 		arg.Column4,
 		arg.Column5,
 		arg.Column6,
+		arg.Column7,
+		arg.Column8,
 	)
 	if err != nil {
 		return nil, err
@@ -632,6 +656,8 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
   AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 `
 
 type UsageSummaryParams struct {
@@ -641,6 +667,8 @@ type UsageSummaryParams struct {
 	Column4     pgtype.UUID        `json:"column_4"`
 	Column5     pgtype.UUID        `json:"column_5"`
 	Column6     pgtype.UUID        `json:"column_6"`
+	Column7     string             `json:"column_7"`
+	Column8     string             `json:"column_8"`
 }
 
 type UsageSummaryRow struct {
@@ -663,6 +691,8 @@ func (q *Queries) UsageSummary(ctx context.Context, arg UsageSummaryParams) (Usa
 		arg.Column4,
 		arg.Column5,
 		arg.Column6,
+		arg.Column7,
+		arg.Column8,
 	)
 	var i UsageSummaryRow
 	err := row.Scan(

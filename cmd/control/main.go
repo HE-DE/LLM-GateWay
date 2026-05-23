@@ -63,7 +63,8 @@ func run() error {
 		return err
 	}
 
-	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr, handler.NewRedisLoginLimiter(rdb, 5, 15*time.Minute))
+	authHandler := handler.NewAuthHandler(queryWrapper, jwtMgr, handler.NewRedisLoginLimiter(rdb, 5, 15*time.Minute)).
+		WithSessionTimeout(handler.SessionTimeoutFromSetting(queryWrapper, 24*time.Hour))
 	userHandler := handler.NewUserHandler(queryWrapper)
 	roleHandler := handler.NewRoleHandler(queryWrapper)
 	keyHandler := handler.NewKeyHandler(queryWrapper, gatewaymiddleware.NewRedisKeyAuthCache(rdb))
@@ -93,6 +94,13 @@ func run() error {
 	})
 	adminLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
 		LimitPerMinute: 120,
+		LimitProvider: func(ctx context.Context) (int64, error) {
+			setting, err := queryWrapper.GetSystemSetting(ctx, "admin.rate_limit_per_minute")
+			if err != nil {
+				return 0, err
+			}
+			return controlmiddleware.JSONInt(setting.ConfigValue)
+		},
 	})
 	auditLimiter := controlmiddleware.NewAdminRateLimiter(rdb, controlmiddleware.AdminRateLimitConfig{
 		LimitPerMinute: 30,

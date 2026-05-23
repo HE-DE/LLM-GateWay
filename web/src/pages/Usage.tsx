@@ -16,6 +16,8 @@ type Preset = "today" | "7d" | "15d" | "month" | "year" | "custom";
 
 const presetOptions: Preset[] = ["today", "7d", "15d", "month", "year", "custom"];
 const groupOptions = ["model", "provider", "user", "key", "status"];
+const statusOptions = ["", "success", "error", "interrupted", "timeout", "rejected"];
+const usageSourceOptions = ["", "upstream", "estimated", "manual"];
 const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
 const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
 
@@ -39,6 +41,8 @@ export default function Usage() {
   const [keyId, setKeyId] = useState("");
   const [providerId, setProviderId] = useState("");
   const [modelId, setModelId] = useState("");
+  const [status, setStatus] = useState("");
+  const [usageSource, setUsageSource] = useState("");
   const [groupBy, setGroupBy] = useState("model");
   const [summary, setSummary] = useState<UsageTotals>(emptySummary);
   const [daily, setDaily] = useState<UsageDaily[]>([]);
@@ -63,47 +67,52 @@ export default function Usage() {
       key_id: keyId.trim() || undefined,
       provider_id: providerId.trim() || undefined,
       model_id: modelId.trim() || undefined,
+      status: status || undefined,
+      usage_source: usageSource || undefined,
     };
-  }, [endAt, keyId, modelId, preset, providerId, startAt, userId]);
+  }, [endAt, keyId, modelId, preset, providerId, startAt, status, usageSource, userId]);
 
   useEffect(() => {
-    if (!filters) {
-      setError("Custom range requires start before end.");
-      return;
-    }
-
-    const activeFilters = filters;
     let cancelled = false;
-    async function loadUsage() {
-      setLoading(true);
-      setError("");
-      try {
-        const [nextSummary, nextDaily, nextBreakdown, nextEvents] = await Promise.all([
-          getUsageSummary(activeFilters),
-          getUsageDaily(activeFilters),
-          getUsageBreakdown({ ...activeFilters, group_by: groupBy, limit: 50 }),
-          getUsageEvents({ ...activeFilters, limit: 50 }),
-        ]);
-        if (!cancelled) {
-          setSummary(nextSummary);
-          setDaily(nextDaily);
-          setBreakdown(nextBreakdown);
-          setEvents(nextEvents);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load usage");
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
+    const timeout = window.setTimeout(() => {
+      if (!filters) {
+        setError("Custom range requires start before end.");
+        return;
+      }
+
+      const activeFilters = filters;
+      async function loadUsage() {
+        setLoading(true);
+        setError("");
+        try {
+          const [nextSummary, nextDaily, nextBreakdown, nextEvents] = await Promise.all([
+            getUsageSummary(activeFilters),
+            getUsageDaily(activeFilters),
+            getUsageBreakdown({ ...activeFilters, group_by: groupBy, limit: 50 }),
+            getUsageEvents({ ...activeFilters, limit: 50 }),
+          ]);
+          if (!cancelled) {
+            setSummary(nextSummary);
+            setDaily(nextDaily);
+            setBreakdown(nextBreakdown);
+            setEvents(nextEvents);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : "Failed to load usage");
+          }
+        } finally {
+          if (!cancelled) {
+            setLoading(false);
+          }
         }
       }
-    }
 
-    void loadUsage();
+      void loadUsage();
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
     };
   }, [filters, groupBy, refreshKey]);
 
@@ -133,6 +142,20 @@ export default function Usage() {
           <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
           <input className={inputClass} placeholder="Provider ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
           <input className={inputClass} placeholder="Model ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
+          <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
+            {statusOptions.map((option) => (
+              <option key={option || "all"} value={option}>
+                {option || "all statuses"}
+              </option>
+            ))}
+          </select>
+          <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
+            {usageSourceOptions.map((option) => (
+              <option key={option || "all"} value={option}>
+                {option || "all sources"}
+              </option>
+            ))}
+          </select>
           <select className={inputClass} value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>
             {groupOptions.map((option) => (
               <option key={option} value={option}>
@@ -140,7 +163,7 @@ export default function Usage() {
               </option>
             ))}
           </select>
-          <div className="flex items-center text-sm text-slate-500 xl:col-span-4">{loading ? "Loading usage data..." : "Showing latest 50 breakdown rows and events."}</div>
+          <div className="flex items-center text-sm text-slate-500 xl:col-span-2">{loading ? "Loading usage data..." : "Showing latest 50 breakdown rows and events."}</div>
         </div>
       </section>
 
@@ -220,6 +243,7 @@ export default function Usage() {
               <th className="px-4 py-3">Created</th>
               <th className="px-4 py-3">Request</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Source</th>
               <th className="px-4 py-3">Model</th>
               <th className="px-4 py-3">Provider</th>
               <th className="px-4 py-3">Tokens</th>
@@ -233,6 +257,7 @@ export default function Usage() {
                 <td className="px-4 py-3 whitespace-nowrap">{formatDate(event.created_at)}</td>
                 <td className="px-4 py-3 font-mono text-xs">{event.request_id}</td>
                 <td className="px-4 py-3">{event.request_status}</td>
+                <td className="px-4 py-3">{event.usage_source}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{event.model_id}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{event.provider_id}</td>
                 <td className="px-4 py-3">{formatNumber(event.total_tokens)}</td>

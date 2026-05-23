@@ -171,6 +171,16 @@ func usageFilters(c *gin.Context) (usagequery.Filters, bool) {
 		return usagequery.Filters{}, false
 	}
 	filters.ModelID = modelID
+	filters.Status = c.Query("status")
+	if !usagequery.ValidateStatus(filters.Status) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status"})
+		return usagequery.Filters{}, false
+	}
+	filters.UsageSource = c.Query("usage_source")
+	if !usagequery.ValidateUsageSource(filters.UsageSource) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid usage_source"})
+		return usagequery.Filters{}, false
+	}
 
 	limit, ok := optionalInt32(c, "limit")
 	if !ok {

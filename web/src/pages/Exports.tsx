@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   cancelExport,
@@ -14,7 +14,9 @@ type Preset = "today" | "7d" | "15d" | "month" | "year" | "custom";
 type ExportType = CreateExportRequest["type"];
 
 const presetOptions: Preset[] = ["today", "7d", "15d", "month", "year", "custom"];
-const exportTypes: ExportType[] = ["usage_summary"];
+const exportTypes: ExportType[] = ["usage_summary", "usage_events", "budget_report"];
+const statusOptions = ["", "success", "error", "interrupted", "timeout", "rejected"];
+const usageSourceOptions = ["", "upstream", "estimated", "manual"];
 const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
 const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
 const secondaryButtonClass = "rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50";
@@ -29,22 +31,27 @@ export default function Exports() {
   const [keyId, setKeyId] = useState("");
   const [providerId, setProviderId] = useState("");
   const [modelId, setModelId] = useState("");
+  const [status, setStatus] = useState("");
+  const [usageSource, setUsageSource] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<ExportTask | null>(null);
 
-  const loadExports = async () => {
+  const loadExports = useCallback(async () => {
     setError("");
     try {
       setTasks(await listExports({ limit: 50 }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load exports");
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadExports();
-  }, []);
+    const timeout = window.setTimeout(() => {
+      void loadExports();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadExports]);
 
   const createTask = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -67,6 +74,8 @@ export default function Exports() {
       key_id: keyId.trim() || undefined,
       provider_id: providerId.trim() || undefined,
       model_id: modelId.trim() || undefined,
+      status: status || undefined,
+      usage_source: usageSource || undefined,
     };
 
     setLoading(true);
@@ -145,7 +154,21 @@ export default function Exports() {
           <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
           <input className={inputClass} placeholder="Provider ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
           <input className={inputClass} placeholder="Model ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
-          <div className="flex gap-2 xl:col-span-4">
+          <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
+            {statusOptions.map((option) => (
+              <option key={option || "all"} value={option}>
+                {option || "all statuses"}
+              </option>
+            ))}
+          </select>
+          <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
+            {usageSourceOptions.map((option) => (
+              <option key={option || "all"} value={option}>
+                {option || "all sources"}
+              </option>
+            ))}
+          </select>
+          <div className="flex gap-2 xl:col-span-2">
             <button type="submit" className={buttonClass} disabled={loading}>
               {loading ? "Creating..." : "Create export"}
             </button>

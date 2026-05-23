@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"time"
 
@@ -33,6 +35,7 @@ type Store interface {
 	GetActiveModelPrice(ctx context.Context, arg db.GetActiveModelPriceParams) (db.ModelPrice, error)
 	ListActiveBudgetPoliciesForTargets(ctx context.Context, arg db.ListActiveBudgetPoliciesForTargetsParams) ([]db.BudgetPolicy, error)
 	InsertUsageEvent(ctx context.Context, arg db.InsertUsageEventParams) (db.UsageEvent, error)
+	InsertGatewayRequestLog(ctx context.Context, arg db.InsertGatewayRequestLogParams) (db.GatewayRequestLog, error)
 }
 
 type ProviderClient interface {
@@ -107,7 +110,9 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 
 	resolved, err := middleware.ResolveModel(c.Request.Context(), h.deps.Store, repo.ToPgUUID(authCtx.KeyID), raw)
 	if err != nil {
-		writeResolverError(c, err)
+		status, code := resolverHTTPError(err)
+		h.logRejected(c, authCtx, nil, status, code, "rejected")
+		middleware.AbortJSON(c, status, code)
 		return
 	}
 	chatReq.Model = resolved.Model.UpstreamName
@@ -117,24 +122,51 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		EffectiveFrom: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	})
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusForbidden, "price_not_configured", "rejected")
 		middleware.AbortJSON(c, http.StatusForbidden, "price_not_configured")
 		return
 	}
+	inputEstimate := usageest.EstimateInputTokens(chatReq.Messages)
+	outputReserve := usageest.ReserveOutputTokens(chatReq.MaxTokens, int(authCtx.MaxOutputTokens), h.deps.DefaultMaxOutputTokens)
+	reserveTokens := int64(inputEstimate + outputReserve)
 	allowed, _, err := h.deps.RateLimiter.AllowRPM(c.Request.Context(), authCtx.KeyID.String(), authCtx.RPMLimit)
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "rate_limit_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "rate_limit_unavailable")
 		return
 	}
 	if !allowed {
+		h.logRejected(c, authCtx, &resolved, http.StatusTooManyRequests, "request_rate_limited", "rejected")
 		middleware.AbortJSON(c, http.StatusTooManyRequests, "request_rate_limited")
 		return
 	}
-	allowed, release, err := h.deps.RateLimiter.AcquireConcurrency(c.Request.Context(), authCtx.KeyID.String(), authCtx.MaxConcurrent)
+	allowed, _, err = h.deps.RateLimiter.ReserveTPM(c.Request.Context(), authCtx.KeyID.String(), reserveTokens, authCtx.TPMLimit)
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "rate_limit_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "rate_limit_unavailable")
 		return
 	}
 	if !allowed {
+		h.logRejected(c, authCtx, &resolved, http.StatusTooManyRequests, "token_rate_limited", "rejected")
+		middleware.AbortJSON(c, http.StatusTooManyRequests, "token_rate_limited")
+		return
+	}
+	tpmReserved := authCtx.TPMLimit > 0 && reserveTokens > 0
+	releaseTPM := func() {
+		if tpmReserved {
+			_ = h.deps.RateLimiter.AdjustTPM(context.Background(), authCtx.KeyID.String(), -reserveTokens)
+			tpmReserved = false
+		}
+	}
+	defer releaseTPM()
+	allowed, release, err := h.deps.RateLimiter.AcquireConcurrency(c.Request.Context(), authCtx.KeyID.String(), authCtx.MaxConcurrent)
+	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "rate_limit_unavailable", "error")
+		middleware.AbortJSON(c, http.StatusServiceUnavailable, "rate_limit_unavailable")
+		return
+	}
+	if !allowed {
+		h.logRejected(c, authCtx, &resolved, http.StatusTooManyRequests, "concurrency_limited", "rejected")
 		middleware.AbortJSON(c, http.StatusTooManyRequests, "concurrency_limited")
 		return
 	}
@@ -144,11 +176,11 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		}
 	}()
 
-	inputEstimate := usageest.EstimateInputTokens(chatReq.Messages)
-	outputReserve := usageest.ReserveOutputTokens(chatReq.MaxTokens, int(authCtx.MaxOutputTokens), h.deps.DefaultMaxOutputTokens)
-	reserveTokens := int64(inputEstimate + outputReserve)
-	policies, err := h.budgetPolicies(c.Request.Context(), authCtx, resolved.Model.ID, reserveTokens)
+	estimatedUsage := provider.ChatUsage{PromptTokens: inputEstimate, CompletionTokens: outputReserve, TotalTokens: inputEstimate + outputReserve}
+	estimatedCostMicros := costMicros(estimatedUsage, price)
+	policies, err := h.budgetPolicies(c.Request.Context(), authCtx, resolved.Model.ID, reserveTokens, estimatedCostMicros)
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusInternalServerError, "budget_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusInternalServerError, "budget_unavailable")
 		return
 	}
@@ -157,13 +189,15 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		KeyID:               authCtx.KeyID,
 		UserID:              authCtx.UserID,
 		EstimatedTokens:     reserveTokens,
-		EstimatedCostMicros: 0,
+		EstimatedCostMicros: estimatedCostMicros,
 		Policies:            policies,
 	}); err != nil {
 		if errors.Is(err, budget.ErrBudgetExceeded) {
+			h.logRejected(c, authCtx, &resolved, http.StatusPaymentRequired, "budget_exceeded", "rejected")
 			middleware.AbortJSON(c, http.StatusPaymentRequired, "budget_exceeded")
 			return
 		}
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "budget_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "budget_unavailable")
 		return
 	}
@@ -178,24 +212,27 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 
 	allowed, err = h.deps.Breaker.Allow(c.Request.Context(), repo.ToUUID(resolved.Provider.ID))
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_circuit_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_circuit_unavailable")
 		return
 	}
 	if !allowed {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_circuit_open", "rejected")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_circuit_open")
 		return
 	}
 
 	if chatReq.Stream {
-		h.handleStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved)
+		h.handleStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
 		return
 	}
-	h.handleNonStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved)
+	h.handleNonStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
 }
 
-func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool) {
+func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
 	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_secret_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
 		return
 	}
@@ -227,13 +264,15 @@ func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, auth
 		return
 	}
 	*reserved = false
-	_, _, _ = h.deps.RateLimiter.RecordTPM(context.Background(), authCtx.KeyID.String(), int64(usage.TotalTokens), authCtx.TPMLimit)
+	_ = h.deps.RateLimiter.AdjustTPM(context.Background(), authCtx.KeyID.String(), int64(usage.TotalTokens)-reservedTokens)
+	*tpmReserved = false
 	c.Data(resp.StatusCode, "application/json", resp.Body)
 }
 
-func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool) {
+func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
 	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
 	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_secret_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
 		return
 	}
@@ -300,10 +339,11 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 	_ = h.writeUsage(context.Background(), req.RequestID, authCtx, resolved, price, *usage, startedAt, status, providerErrorCode(streamErr), true, status == "interrupted", estimated, firstTokenLatency)
 	_ = h.deps.BudgetService.Finalize(context.Background(), req.RequestID, int64(usage.TotalTokens), costMicros(*usage, price))
 	*reserved = false
-	_, _, _ = h.deps.RateLimiter.RecordTPM(context.Background(), authCtx.KeyID.String(), int64(usage.TotalTokens), authCtx.TPMLimit)
+	_ = h.deps.RateLimiter.AdjustTPM(context.Background(), authCtx.KeyID.String(), int64(usage.TotalTokens)-reservedTokens)
+	*tpmReserved = false
 }
 
-func (h *Handler) budgetPolicies(ctx context.Context, authCtx middleware.AuthContext, modelID pgtype.UUID, estimatedTokens int64) ([]budget.PolicyReservation, error) {
+func (h *Handler) budgetPolicies(ctx context.Context, authCtx middleware.AuthContext, modelID pgtype.UUID, estimatedTokens int64, estimatedCostMicros int64) ([]budget.PolicyReservation, error) {
 	rows, err := h.deps.Store.ListActiveBudgetPoliciesForTargets(ctx, db.ListActiveBudgetPoliciesForTargetsParams{
 		TargetID:   repo.ToPgUUID(authCtx.KeyID),
 		TargetID_2: repo.ToPgUUID(authCtx.UserID),
@@ -314,15 +354,24 @@ func (h *Handler) budgetPolicies(ctx context.Context, authCtx middleware.AuthCon
 	}
 	policies := make([]budget.PolicyReservation, 0, len(rows))
 	for _, row := range rows {
+		if row.ActionOnExceed == "alert_only" {
+			continue
+		}
 		limitTokens := int64(0)
 		if row.LimitTokens != nil {
 			limitTokens = *row.LimitTokens
 		}
+		limitCostMicros, err := currencyLimitMicros(row.LimitCurrency)
+		if err != nil {
+			return nil, err
+		}
 		policies = append(policies, budget.PolicyReservation{
-			PolicyID:        repo.ToUUID(row.ID),
-			PeriodKey:       budget.PeriodKey(row.BudgetType, time.Now()),
-			LimitTokens:     limitTokens,
-			EstimatedTokens: estimatedTokens,
+			PolicyID:            repo.ToUUID(row.ID),
+			PeriodKey:           budget.PeriodKey(row.BudgetType, time.Now()),
+			LimitTokens:         limitTokens,
+			LimitCostMicros:     limitCostMicros,
+			EstimatedTokens:     estimatedTokens,
+			EstimatedCostMicros: estimatedCostMicros,
 		})
 	}
 	return policies, nil
@@ -425,17 +474,37 @@ func providerHTTPStatus(err error) int {
 	return http.StatusBadGateway
 }
 
-func writeResolverError(c *gin.Context, err error) {
+func resolverHTTPError(err error) (int, string) {
 	var resolverErr *middleware.ResolverError
 	if errors.As(err, &resolverErr) {
-		middleware.AbortJSON(c, resolverErr.StatusCode, resolverErr.Code)
-		return
+		return resolverErr.StatusCode, resolverErr.Code
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		middleware.AbortJSON(c, http.StatusForbidden, "model_not_available")
-		return
+		return http.StatusForbidden, "model_not_available"
 	}
-	middleware.AbortJSON(c, http.StatusInternalServerError, "model_resolve_failed")
+	return http.StatusInternalServerError, "model_resolve_failed"
+}
+
+func (h *Handler) logRejected(c *gin.Context, authCtx middleware.AuthContext, resolved *middleware.ResolvedModel, httpStatus int, code string, status string) {
+	if logged, ok := c.Get("gateway_rejection_logged"); ok {
+		if loggedBool, ok := logged.(bool); ok && loggedBool {
+			return
+		}
+	}
+	c.Set("gateway_rejection_logged", true)
+	params := db.InsertGatewayRequestLogParams{
+		RequestID:  middleware.GetRequestID(c),
+		UserID:     repo.ToPgUUID(authCtx.UserID),
+		KeyID:      repo.ToPgUUID(authCtx.KeyID),
+		Status:     status,
+		ErrorCode:  code,
+		HttpStatus: int32(httpStatus),
+	}
+	if resolved != nil {
+		params.ProviderID = resolved.Provider.ID
+		params.ModelID = resolved.Model.ID
+	}
+	_, _ = h.deps.Store.InsertGatewayRequestLog(c.Request.Context(), params)
 }
 
 func ensureStreamOptions(raw []byte) []byte {
@@ -456,4 +525,37 @@ func numeric(value string) pgtype.Numeric {
 	var n pgtype.Numeric
 	_ = n.Scan(value)
 	return n
+}
+
+func currencyLimitMicros(value pgtype.Numeric) (int64, error) {
+	if !value.Valid {
+		return 0, nil
+	}
+	raw, err := value.Value()
+	if err != nil {
+		return 0, err
+	}
+	rat := new(big.Rat)
+	if _, ok := rat.SetString(fmtValue(raw)); !ok {
+		return 0, errors.New("invalid limit_currency")
+	}
+	return roundMicros(rat), nil
+}
+
+func roundMicros(value *big.Rat) int64 {
+	scaled := new(big.Rat).Mul(value, big.NewRat(1_000_000, 1))
+	num := new(big.Int).Set(scaled.Num())
+	den := scaled.Denom()
+	quotient, remainder := new(big.Int).QuoRem(num, den, new(big.Int))
+	if new(big.Int).Mul(remainder, big.NewInt(2)).Cmp(den) >= 0 {
+		quotient.Add(quotient, big.NewInt(1))
+	}
+	return quotient.Int64()
+}
+
+func fmtValue(value any) string {
+	if value == nil {
+		return "0"
+	}
+	return fmt.Sprint(value)
 }

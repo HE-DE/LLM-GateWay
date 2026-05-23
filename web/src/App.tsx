@@ -14,7 +14,21 @@ import Settings from "./pages/Settings";
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const token = localStorage.getItem("token");
-  return token ? <>{children}</> : <Navigate to="/login" />;
+  if (!token || tokenExpired(token)) {
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    return <Navigate to="/login" />;
+  }
+  return <>{children}</>;
+}
+
+function tokenExpired(token: string) {
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1] || ""));
+    return typeof payload.exp === "number" && payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
 }
 
 export default function App() {

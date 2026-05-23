@@ -105,6 +105,9 @@ func setupGatewayRouter(t *testing.T, scenario string) (*gin.Engine, gatewayTest
 
 type gatewaySetupOptions struct {
 	TokenLimit       int64
+	TPMLimit         int32
+	CurrencyLimit    string
+	ActionOnExceed   string
 	FailureThreshold int64
 	OpenDuration     time.Duration
 }
@@ -134,7 +137,7 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	_, err = q.CreateKeyPermission(context.Background(), db.CreateKeyPermissionParams{
 		KeyID:           key.ID,
 		RpmLimit:        100,
-		TpmLimit:        100000,
+		TpmLimit:        defaultInt32(opts.TPMLimit, 100000),
 		MaxConcurrent:   2,
 		MaxOutputTokens: 128,
 		AllowStreaming:  true,
@@ -172,12 +175,13 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 		tokenLimit = 1000
 	}
 	_, err = q.CreateBudgetPolicy(context.Background(), db.CreateBudgetPolicyParams{
-		Name:           "key token budget",
+		Name:           "key budget",
 		TargetType:     "key",
 		TargetID:       key.ID,
 		BudgetType:     "daily",
+		LimitCurrency:  testNumeric(opts.CurrencyLimit),
 		LimitTokens:    &tokenLimit,
-		ActionOnExceed: "block",
+		ActionOnExceed: defaultString(opts.ActionOnExceed, "block"),
 		IsActive:       true,
 	})
 	require.NoError(t, err)
@@ -219,6 +223,20 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	v1.POST("/chat/completions", handler.ChatCompletions)
 
 	return router, gatewayTestContext{Repo: q, Pool: containers.Pool, Redis: containers.Redis, Mock: mock, PlaintextKey: plaintextKey}
+}
+
+func defaultInt32(value, fallback int32) int32 {
+	if value == 0 {
+		return fallback
+	}
+	return value
+}
+
+func defaultString(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
 }
 
 func mustEncryptProviderSecret(t *testing.T, codec *keycrypto.SecretCodec, plaintext string) string {

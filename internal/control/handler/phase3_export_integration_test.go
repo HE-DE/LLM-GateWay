@@ -48,11 +48,24 @@ func TestPhase3ExportTaskAPIs(t *testing.T) {
 		"preset": "7d",
 	})
 	require.Equal(t, http.StatusBadRequest, invalidType.Code, invalidType.Body.String())
-	unsupportedType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+	usageEventsType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
 		"type":   "usage_events",
 		"preset": "7d",
 	})
-	require.Equal(t, http.StatusBadRequest, unsupportedType.Code, unsupportedType.Body.String())
+	require.Equal(t, http.StatusCreated, usageEventsType.Code, usageEventsType.Body.String())
+	var usageEventsTypeBody map[string]any
+	require.NoError(t, json.Unmarshal(usageEventsType.Body.Bytes(), &usageEventsTypeBody))
+	cancelUsageEventsType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports/"+usageEventsTypeBody["id"].(string)+"/cancel", adminToken, nil)
+	require.Equal(t, http.StatusOK, cancelUsageEventsType.Code, cancelUsageEventsType.Body.String())
+	budgetReportType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+		"type":   "budget_report",
+		"preset": "7d",
+	})
+	require.Equal(t, http.StatusCreated, budgetReportType.Code, budgetReportType.Body.String())
+	var budgetReportTypeBody map[string]any
+	require.NoError(t, json.Unmarshal(budgetReportType.Body.Bytes(), &budgetReportTypeBody))
+	cancelBudgetReportType := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports/"+budgetReportTypeBody["id"].(string)+"/cancel", adminToken, nil)
+	require.Equal(t, http.StatusOK, cancelBudgetReportType.Code, cancelBudgetReportType.Body.String())
 	invalidFilter := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
 		"type":    "usage_summary",
 		"preset":  "7d",
@@ -139,6 +152,52 @@ func TestPhase3ExportTaskAPIs(t *testing.T) {
 	require.Len(t, rows, 2)
 	assert.Equal(t, "1", rows[1][8])
 	assert.Equal(t, "6", rows[1][13])
+
+	usageEventsTask := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+		"type":         "usage_events",
+		"preset":       "7d",
+		"status":       "success",
+		"usage_source": "upstream",
+	})
+	require.Equal(t, http.StatusCreated, usageEventsTask.Code, usageEventsTask.Body.String())
+	var usageEventsTaskBody map[string]any
+	require.NoError(t, json.Unmarshal(usageEventsTask.Body.Bytes(), &usageEventsTaskBody))
+	usageEventsTaskID := usageEventsTaskBody["id"].(string)
+	processed, err = exp.RunOnce(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, processed)
+	usageEventsDownload := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+usageEventsTaskID+"/download", adminToken, nil)
+	require.Equal(t, http.StatusOK, usageEventsDownload.Code, usageEventsDownload.Body.String())
+	usageEventsText := usageEventsDownload.Body.String()
+	assert.Contains(t, usageEventsText, "created_at,request_id,user_id")
+	assert.Contains(t, usageEventsText, "phase3-export-req")
+	assert.Contains(t, usageEventsText, "sk-p...abcd")
+	assert.NotContains(t, usageEventsText, seed.keyHash)
+	assert.NotContains(t, usageEventsText, "sk-phase3-abcd")
+	assert.NotContains(t, strings.ToLower(usageEventsText), "prompt")
+	assert.NotContains(t, strings.ToLower(usageEventsText), "response")
+	assert.NotContains(t, strings.ToLower(usageEventsText), "authorization")
+	assert.NotContains(t, usageEventsText, "provider-export-secret")
+
+	budgetReportTask := performSettingsIntegrationJSON(router, http.MethodPost, "/api/admin/exports", adminToken, gin.H{
+		"type":   "budget_report",
+		"preset": "7d",
+	})
+	require.Equal(t, http.StatusCreated, budgetReportTask.Code, budgetReportTask.Body.String())
+	var budgetReportTaskBody map[string]any
+	require.NoError(t, json.Unmarshal(budgetReportTask.Body.Bytes(), &budgetReportTaskBody))
+	budgetReportTaskID := budgetReportTaskBody["id"].(string)
+	processed, err = exp.RunOnce(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, processed)
+	budgetReportDownload := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/exports/"+budgetReportTaskID+"/download", adminToken, nil)
+	require.Equal(t, http.StatusOK, budgetReportDownload.Code, budgetReportDownload.Body.String())
+	budgetReportText := budgetReportDownload.Body.String()
+	assert.Contains(t, budgetReportText, "policy_id,name,target_type")
+	assert.Contains(t, budgetReportText, "phase3-export-budget")
+	assert.Contains(t, budgetReportText, "key")
+	assert.Contains(t, budgetReportText, "6")
+	assert.NotContains(t, strings.ToLower(budgetReportText), "redis")
 
 	var auditCount int
 	err = rawDB.QueryRow(context.Background(), `SELECT count(*) FROM audit_logs WHERE actor_id = $1 AND action IN ('export.create', 'export.cancel', 'export.download')`, admin.ID).Scan(&auditCount)
@@ -239,6 +298,18 @@ func seedPhase3ExportUsage(t *testing.T, q *repo.Queries, rawDB settingsIntegrat
 	})
 	require.NoError(t, err)
 	_, err = rawDB.Exec(ctx, `UPDATE usage_events SET prompt_content = $1 WHERE id = $2 AND created_at = $3`, "secret prompt", event.ID, event.CreatedAt)
+	require.NoError(t, err)
+	limitTokens := int64(100)
+	_, err = q.CreateBudgetPolicy(ctx, db.CreateBudgetPolicyParams{
+		Name:           "phase3-export-budget",
+		TargetType:     "key",
+		TargetID:       key.ID,
+		BudgetType:     "daily",
+		LimitCurrency:  numericForTest(t, "1.00"),
+		LimitTokens:    &limitTokens,
+		ActionOnExceed: "block",
+		IsActive:       true,
+	})
 	require.NoError(t, err)
 	return phase3ExportSeed{keyHash: keyHash}
 }

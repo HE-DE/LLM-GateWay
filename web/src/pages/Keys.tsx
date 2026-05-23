@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
@@ -53,7 +53,7 @@ export default function Keys() {
 
   const userById = useMemo(() => new Map(users.map((user) => [user.id, user.username])), [users]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setError("");
     try {
       const [loadedUsers, loadedKeys, loadedModels] = await Promise.all([
@@ -67,11 +67,14 @@ export default function Keys() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load keys");
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadData();
-  }, []);
+    const timeout = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadData]);
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -132,7 +135,7 @@ export default function Keys() {
     }
     setPendingAction({
       title: "Replace permissions",
-      message: "Replace this key's current permission limits with the values shown in the form? Existing values were not loaded.",
+      message: "Replace this key's current permission limits with the values shown in the form?",
       label: "Replace",
       variant: "danger",
       run: async () => {
@@ -150,7 +153,7 @@ export default function Keys() {
     setPendingAction({
       title: "Replace model whitelist",
       message: selectedModels.length
-        ? "Replace this key's current explicit model whitelist with the selected models? Existing values were not loaded."
+        ? "Replace this key's current explicit model whitelist with the selected models?"
         : "Replace this key's current explicit model whitelist with an empty list? Empty means all enabled models are allowed.",
       label: "Replace",
       variant: "danger",
@@ -166,8 +169,15 @@ export default function Keys() {
   };
 
   const openPermissionReplacement = (keyId: string) => {
+    const key = keys.find((item) => item.id === keyId);
     setPermissionKeyId(keyId);
-    setPermissions({ ...defaultPermissions });
+    setPermissions(key?.permissions ? { ...key.permissions } : { ...defaultPermissions });
+  };
+
+  const openModelReplacement = (keyId: string) => {
+    const key = keys.find((item) => item.id === keyId);
+    setModelKeyId(keyId);
+    setSelectedModels([...(key?.model_ids || [])]);
   };
 
   const closePermissionReplacement = () => {
@@ -226,7 +236,7 @@ export default function Keys() {
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap justify-end gap-2">
                       <button type="button" className={secondaryButtonClass} onClick={() => openPermissionReplacement(key.id)}>Replace permissions</button>
-                      <button type="button" className={secondaryButtonClass} onClick={() => { setModelKeyId(key.id); setSelectedModels([]); }}>Replace models</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => openModelReplacement(key.id)}>Replace models</button>
                       <button type="button" className={secondaryButtonClass} onClick={() => confirmRotate(key)} disabled={key.status !== "active"}>Rotate</button>
                       <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "disabled")}>Disable</button>
                       <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "revoked")}>Revoke</button>
@@ -242,7 +252,7 @@ export default function Keys() {
       {permissionKeyId && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
           <h2 className="mb-1 text-base font-semibold">Replace permissions</h2>
-          <p className="mb-3 text-xs text-slate-500">These are explicit replacement values. Current key permissions are not loaded by the API.</p>
+          <p className="mb-3 text-xs text-slate-500">Current key permissions are prefilled.</p>
           <form className="grid gap-3 md:grid-cols-3 xl:grid-cols-6" onSubmit={requestPermissionReplacement}>
             <input className={inputClass} type="number" min="1" value={permissions.rpm_limit} onChange={(e) => setPermissions({ ...permissions, rpm_limit: Number(e.target.value) })} aria-label="RPM limit" />
             <input className={inputClass} type="number" min="1" value={permissions.tpm_limit} onChange={(e) => setPermissions({ ...permissions, tpm_limit: Number(e.target.value) })} aria-label="TPM limit" />
@@ -263,7 +273,11 @@ export default function Keys() {
       {modelKeyId && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
           <h2 className="mb-1 text-base font-semibold">Replace model whitelist</h2>
-          <p className="mb-3 text-xs text-slate-500">These selections replace the current explicit whitelist. Current whitelist values are not loaded by the API.</p>
+          <p className="mb-3 text-xs text-slate-500">
+            {selectedModels.length === 0
+              ? "No explicit models selected. This key allows all enabled models."
+              : "Current explicit model whitelist is preselected."}
+          </p>
           <form className="space-y-3" onSubmit={requestModelReplacement}>
             <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {models.filter((model) => model.is_enabled).map((model) => (

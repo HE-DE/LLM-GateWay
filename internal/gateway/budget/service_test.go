@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -89,6 +90,41 @@ func TestReservePersistsReservationAndFinalizeIsIdempotent(t *testing.T) {
 	assert.Equal(t, "finalized", store.reservations["req-1"].Status)
 }
 
+func TestReserveReturnsExistingReservationWithoutRedisMutation(t *testing.T) {
+	redisClient := newFakeBudgetRedis()
+	store := &fakeReservationStore{}
+	service := NewService(store, redisClient, fixedBudgetTime())
+	policyID := uuid.New()
+	input := ReserveInput{
+		RequestID:           "req-1",
+		KeyID:               uuid.New(),
+		UserID:              uuid.New(),
+		EstimatedTokens:     20,
+		EstimatedCostMicros: 2000,
+		Policies: []PolicyReservation{{
+			PolicyID:            policyID,
+			PeriodKey:           "20260521",
+			LimitTokens:         100,
+			LimitCostMicros:     10000,
+			EstimatedTokens:     20,
+			EstimatedCostMicros: 2000,
+		}},
+	}
+	reservation, err := service.Reserve(context.Background(), input)
+	require.NoError(t, err)
+	require.Equal(t, "reserved", reservation.Status)
+	require.NoError(t, service.Finalize(context.Background(), "req-1", 12, 1200))
+	beforeValues := copyBudgetValues(redisClient.values)
+	delete(redisClient.hashes, requestKey("req-1"))
+
+	reservation, err = service.Reserve(context.Background(), input)
+
+	require.NoError(t, err)
+	assert.Equal(t, "finalized", reservation.Status)
+	assert.Equal(t, beforeValues, redisClient.values)
+	assert.Empty(t, redisClient.hashes[requestKey("req-1")])
+}
+
 func TestCancelReleasesReservedBudget(t *testing.T) {
 	redisClient := newFakeBudgetRedis()
 	store := &fakeReservationStore{}
@@ -140,7 +176,11 @@ func (s *fakeReservationStore) CreateBudgetReservation(ctx context.Context, arg 
 }
 
 func (s *fakeReservationStore) GetBudgetReservation(ctx context.Context, requestID string) (db.BudgetReservation, error) {
-	return s.reservations[requestID], nil
+	reservation, ok := s.reservations[requestID]
+	if !ok {
+		return db.BudgetReservation{}, pgx.ErrNoRows
+	}
+	return reservation, nil
 }
 
 func (s *fakeReservationStore) FinalizeBudgetReservation(ctx context.Context, arg db.FinalizeBudgetReservationParams) error {
@@ -243,6 +283,14 @@ func (r *fakeBudgetRedis) Expire(ctx context.Context, key string, expiration tim
 
 func fixedBudgetTime() time.Time {
 	return time.Date(2026, 5, 21, 10, 30, 0, 0, time.UTC)
+}
+
+func copyBudgetValues(values map[string]int64) map[string]int64 {
+	out := make(map[string]int64, len(values))
+	for key, value := range values {
+		out[key] = value
+	}
+	return out
 }
 
 func pgUUID(id uuid.UUID) pgtype.UUID {

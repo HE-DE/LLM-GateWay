@@ -34,14 +34,16 @@ type ExportHandler struct {
 }
 
 type CreateExportRequest struct {
-	Type       string     `json:"type" binding:"required,oneof=usage_summary"`
-	Preset     string     `json:"preset" binding:"required"`
-	StartAt    *time.Time `json:"start_at"`
-	EndAt      *time.Time `json:"end_at"`
-	UserID     string     `json:"user_id"`
-	KeyID      string     `json:"key_id"`
-	ProviderID string     `json:"provider_id"`
-	ModelID    string     `json:"model_id"`
+	Type        string     `json:"type" binding:"required,oneof=usage_summary usage_events budget_report"`
+	Preset      string     `json:"preset" binding:"required"`
+	StartAt     *time.Time `json:"start_at"`
+	EndAt       *time.Time `json:"end_at"`
+	UserID      string     `json:"user_id"`
+	KeyID       string     `json:"key_id"`
+	ProviderID  string     `json:"provider_id"`
+	ModelID     string     `json:"model_id"`
+	Status      string     `json:"status"`
+	UsageSource string     `json:"usage_source"`
 }
 
 func NewExportHandler(q *repo.Queries, cfg ExportHandlerConfig) *ExportHandler {
@@ -314,6 +316,12 @@ func validateExportRequest(req CreateExportRequest, maxRows, maxRangeDays int) e
 			return errors.New("invalid " + name)
 		}
 	}
+	if !validExportStatus(req.Status) {
+		return errors.New("invalid status")
+	}
+	if !validExportUsageSource(req.UsageSource) {
+		return errors.New("invalid usage_source")
+	}
 	return nil
 }
 
@@ -358,7 +366,31 @@ func exportParams(req CreateExportRequest, maxRows int) gin.H {
 	if req.ModelID != "" {
 		params["model_id"] = req.ModelID
 	}
+	if req.Status != "" {
+		params["status"] = req.Status
+	}
+	if req.UsageSource != "" {
+		params["usage_source"] = req.UsageSource
+	}
 	return params
+}
+
+func validExportStatus(value string) bool {
+	switch value {
+	case "", "success", "error", "interrupted", "timeout", "rejected":
+		return true
+	default:
+		return false
+	}
+}
+
+func validExportUsageSource(value string) bool {
+	switch value {
+	case "", "upstream", "estimated", "manual":
+		return true
+	default:
+		return false
+	}
 }
 
 func exportTaskResponse(task db.ExportTask) gin.H {

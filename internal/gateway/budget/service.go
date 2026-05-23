@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 
@@ -95,6 +96,14 @@ func PeriodKey(budgetType string, at time.Time) string {
 }
 
 func (s *Service) Reserve(ctx context.Context, input ReserveInput) (db.BudgetReservation, error) {
+	existing, err := s.store.GetBudgetReservation(ctx, input.RequestID)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return db.BudgetReservation{}, err
+	}
+
 	details := makeDetails(input.Policies)
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {

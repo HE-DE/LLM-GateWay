@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/company/llm-gateway/internal/db"
 	gatewaymw "github.com/company/llm-gateway/internal/gateway/middleware"
@@ -109,7 +110,21 @@ func (h *KeyHandler) List(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(keys))
 	for _, key := range keys {
-		items = append(items, keyResponse(key))
+		item := keyResponse(key)
+		permission, err := h.repo.GetKeyPermission(c.Request.Context(), key.ID)
+		if err != nil {
+			writeDBReadError(c, err)
+			return
+		}
+		models, err := h.repo.ListExplicitAllowedModelsForKey(c.Request.Context(), key.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		item["permissions"] = keyPermissionResponse(permission)
+		item["model_ids"] = pgUUIDStrings(models)
+		item["allows_all_enabled_models"] = len(models) == 0
+		items = append(items, item)
 	}
 	c.JSON(http.StatusOK, items)
 }
@@ -393,6 +408,14 @@ func uuidStrings(ids []uuid.UUID) []string {
 	values := make([]string, 0, len(ids))
 	for _, id := range ids {
 		values = append(values, id.String())
+	}
+	return values
+}
+
+func pgUUIDStrings(ids []pgtype.UUID) []string {
+	values := make([]string, 0, len(ids))
+	for _, id := range ids {
+		values = append(values, repo.ToUUID(id).String())
 	}
 	return values
 }

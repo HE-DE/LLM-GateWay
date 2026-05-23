@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,9 +70,9 @@ func (a *Aggregator) RunOnce(ctx context.Context, from time.Time, to time.Time) 
 		group.inputTokens += int64(event.InputTokens)
 		group.outputTokens += int64(event.OutputTokens)
 		group.totalTokens += int64(event.TotalTokens)
-		group.upstreamCost = event.UpstreamCost
-		group.internalCost = event.InternalCost
-		group.avgLatencyMs = event.LatencyMs
+		group.upstreamCost = addNumeric(group.upstreamCost, event.UpstreamCost)
+		group.internalCost = addNumeric(group.internalCost, event.InternalCost)
+		group.latencyTotalMs += int64(event.LatencyMs)
 		if event.IsEstimated {
 			group.estimatedCount++
 		}
@@ -91,7 +92,7 @@ func (a *Aggregator) RunOnce(ctx context.Context, from time.Time, to time.Time) 
 			TotalTokens:    group.totalTokens,
 			UpstreamCost:   group.upstreamCost,
 			InternalCost:   group.internalCost,
-			AvgLatencyMs:   group.avgLatencyMs,
+			AvgLatencyMs:   group.avgLatencyMs(),
 			EstimatedCount: group.estimatedCount,
 		}); err != nil {
 			return 0, err
@@ -134,6 +135,40 @@ type aggregateGroup struct {
 	totalTokens    int64
 	upstreamCost   pgtype.Numeric
 	internalCost   pgtype.Numeric
-	avgLatencyMs   int32
+	latencyTotalMs int64
 	estimatedCount int32
+}
+
+func (g aggregateGroup) avgLatencyMs() int32 {
+	if g.requestCount == 0 {
+		return 0
+	}
+	return int32(g.latencyTotalMs / int64(g.requestCount))
+}
+
+func addNumeric(left pgtype.Numeric, right pgtype.Numeric) pgtype.Numeric {
+	if !left.Valid {
+		return right
+	}
+	if !right.Valid {
+		return left
+	}
+	leftRat := numericRat(left)
+	rightRat := numericRat(right)
+	sum := new(big.Rat).Add(leftRat, rightRat)
+	var out pgtype.Numeric
+	_ = out.Scan(sum.FloatString(6))
+	return out
+}
+
+func numericRat(value pgtype.Numeric) *big.Rat {
+	raw, err := value.Value()
+	if err != nil {
+		return big.NewRat(0, 1)
+	}
+	rat := new(big.Rat)
+	if _, ok := rat.SetString(fmt.Sprint(raw)); !ok {
+		return big.NewRat(0, 1)
+	}
+	return rat
 }

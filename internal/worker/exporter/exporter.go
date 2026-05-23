@@ -39,6 +39,8 @@ type Store interface {
 
 type UsageQuery interface {
 	ExportUsage(context.Context, UsageFilters, func(UsageRow) error) error
+	ExportUsageEvents(context.Context, UsageFilters, func(UsageEventRow) error) error
+	ExportBudgetReport(context.Context, UsageFilters, func(BudgetReportRow) error) error
 }
 
 type Config struct {
@@ -61,25 +63,29 @@ type DBQuery struct {
 }
 
 type UsageFilters struct {
-	StartAt    time.Time
-	EndAt      time.Time
-	UserID     *uuid.UUID
-	KeyID      *uuid.UUID
-	ProviderID *uuid.UUID
-	ModelID    *uuid.UUID
-	MaxRows    int
+	StartAt     time.Time
+	EndAt       time.Time
+	UserID      *uuid.UUID
+	KeyID       *uuid.UUID
+	ProviderID  *uuid.UUID
+	ModelID     *uuid.UUID
+	Status      string
+	UsageSource string
+	MaxRows     int
 }
 
 type taskParams struct {
-	Type       string     `json:"type"`
-	Preset     string     `json:"preset"`
-	StartAt    *time.Time `json:"start_at"`
-	EndAt      *time.Time `json:"end_at"`
-	UserID     string     `json:"user_id"`
-	KeyID      string     `json:"key_id"`
-	ProviderID string     `json:"provider_id"`
-	ModelID    string     `json:"model_id"`
-	MaxRows    int        `json:"max_rows"`
+	Type        string     `json:"type"`
+	Preset      string     `json:"preset"`
+	StartAt     *time.Time `json:"start_at"`
+	EndAt       *time.Time `json:"end_at"`
+	UserID      string     `json:"user_id"`
+	KeyID       string     `json:"key_id"`
+	ProviderID  string     `json:"provider_id"`
+	ModelID     string     `json:"model_id"`
+	Status      string     `json:"status"`
+	UsageSource string     `json:"usage_source"`
+	MaxRows     int        `json:"max_rows"`
 }
 
 func New(store Store, query UsageQuery, cfg Config) *Exporter {
@@ -140,10 +146,12 @@ WHERE ue.created_at >= $1 AND ue.created_at < $2
   AND ($4::uuid IS NULL OR ue.key_id = $4)
   AND ($5::uuid IS NULL OR ue.provider_id = $5)
   AND ($6::uuid IS NULL OR ue.model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR ue.request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR ue.usage_source = $8)
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 17
 ORDER BY 1 ASC, 3 ASC, 5 ASC, 7 ASC, 8 ASC
-LIMIT $7
-`, pgTime(filters.StartAt), pgTime(filters.EndAt), pgUUID(filters.UserID), pgUUID(filters.KeyID), pgUUID(filters.ProviderID), pgUUID(filters.ModelID), filters.MaxRows)
+LIMIT $9
+`, pgTime(filters.StartAt), pgTime(filters.EndAt), pgUUID(filters.UserID), pgUUID(filters.KeyID), pgUUID(filters.ProviderID), pgUUID(filters.ModelID), filters.Status, filters.UsageSource, filters.MaxRows)
 	if err != nil {
 		return err
 	}
@@ -189,6 +197,181 @@ LIMIT $7
 		return err
 	}
 	return nil
+}
+
+func (q *DBQuery) ExportUsageEvents(ctx context.Context, filters UsageFilters, write func(UsageEventRow) error) error {
+	rows, err := q.conn.Query(ctx, `
+SELECT
+    ue.created_at,
+    ue.request_id,
+    ue.user_id,
+    users.username,
+    ue.key_id,
+    virtual_keys.name,
+    virtual_keys.key_prefix,
+    providers.name,
+    models.platform_name,
+    ue.request_status,
+    coalesce(ue.error_type, ''),
+    ue.input_tokens,
+    ue.output_tokens,
+    ue.total_tokens,
+    ue.upstream_cost,
+    ue.internal_cost,
+    ue.currency,
+    ue.latency_ms,
+    ue.usage_source,
+    ue.is_estimated,
+    ue.is_streaming
+FROM usage_events ue
+JOIN users ON users.id = ue.user_id
+JOIN virtual_keys ON virtual_keys.id = ue.key_id
+JOIN providers ON providers.id = ue.provider_id
+JOIN models ON models.id = ue.model_id
+WHERE ue.created_at >= $1 AND ue.created_at < $2
+  AND ($3::uuid IS NULL OR ue.user_id = $3)
+  AND ($4::uuid IS NULL OR ue.key_id = $4)
+  AND ($5::uuid IS NULL OR ue.provider_id = $5)
+  AND ($6::uuid IS NULL OR ue.model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR ue.request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR ue.usage_source = $8)
+ORDER BY ue.created_at ASC, ue.id ASC
+LIMIT $9
+`, pgTime(filters.StartAt), pgTime(filters.EndAt), pgUUID(filters.UserID), pgUUID(filters.KeyID), pgUUID(filters.ProviderID), pgUUID(filters.ModelID), filters.Status, filters.UsageSource, filters.MaxRows)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row UsageEventRow
+		var userID, keyID pgtype.UUID
+		var upstream, internal pgtype.Numeric
+		if err := rows.Scan(
+			&row.CreatedAt,
+			&row.RequestID,
+			&userID,
+			&row.UserName,
+			&keyID,
+			&row.KeyName,
+			&row.KeyPrefix,
+			&row.Provider,
+			&row.Model,
+			&row.Status,
+			&row.ErrorType,
+			&row.InputTokens,
+			&row.OutputTokens,
+			&row.TotalTokens,
+			&upstream,
+			&internal,
+			&row.Currency,
+			&row.LatencyMs,
+			&row.UsageSource,
+			&row.IsEstimated,
+			&row.IsStreaming,
+		); err != nil {
+			return err
+		}
+		row.UserID = repo.ToUUID(userID)
+		row.KeyID = repo.ToUUID(keyID)
+		row.UpstreamCost = numericString(upstream)
+		row.InternalCost = numericString(internal)
+		if err := write(row); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (q *DBQuery) ExportBudgetReport(ctx context.Context, filters UsageFilters, write func(BudgetReportRow) error) error {
+	rows, err := q.conn.Query(ctx, `
+WITH usage_by_policy AS (
+    SELECT
+        bp.id AS policy_id,
+        coalesce(sum(ue.total_tokens), 0)::bigint AS actual_tokens,
+        coalesce(sum(ue.internal_cost), 0)::numeric AS actual_cost,
+        coalesce(max(ue.currency), 'CNY') AS currency
+    FROM budget_policies bp
+    LEFT JOIN usage_events ue ON ue.created_at >= $1 AND ue.created_at < $2
+      AND (
+          bp.target_type = 'global'
+          OR (bp.target_type = 'key' AND ue.key_id = bp.target_id)
+          OR (bp.target_type = 'user' AND ue.user_id = bp.target_id)
+          OR (bp.target_type = 'model' AND ue.model_id = bp.target_id)
+      )
+      AND ($3::uuid IS NULL OR ue.user_id = $3)
+      AND ($4::uuid IS NULL OR ue.key_id = $4)
+      AND ($5::uuid IS NULL OR ue.provider_id = $5)
+      AND ($6::uuid IS NULL OR ue.model_id = $6)
+      AND (NULLIF($7::text, '') IS NULL OR ue.request_status = $7)
+      AND (NULLIF($8::text, '') IS NULL OR ue.usage_source = $8)
+    GROUP BY bp.id
+)
+SELECT
+    bp.id,
+    bp.name,
+    bp.target_type,
+    coalesce(bp.target_id::text, ''),
+    CASE
+        WHEN bp.target_type = 'user' THEN coalesce(users.username, '')
+        WHEN bp.target_type = 'key' THEN coalesce(virtual_keys.name, '')
+        WHEN bp.target_type = 'model' THEN coalesce(models.platform_name, '')
+        ELSE bp.target_type
+    END AS target_name,
+    bp.budget_type,
+    coalesce(bp.limit_tokens::text, ''),
+    coalesce(bp.limit_currency::text, ''),
+    usage_by_policy.actual_tokens,
+    usage_by_policy.actual_cost,
+    usage_by_policy.currency,
+    bp.action_on_exceed,
+    bp.is_active,
+    CASE
+        WHEN bp.limit_tokens IS NOT NULL AND usage_by_policy.actual_tokens > bp.limit_tokens THEN 'exceeded'
+        WHEN bp.limit_currency IS NOT NULL AND usage_by_policy.actual_cost > bp.limit_currency THEN 'exceeded'
+        WHEN bp.is_active THEN 'active'
+        ELSE 'inactive'
+    END AS status
+FROM budget_policies bp
+JOIN usage_by_policy ON usage_by_policy.policy_id = bp.id
+LEFT JOIN users ON bp.target_type = 'user' AND users.id = bp.target_id
+LEFT JOIN virtual_keys ON bp.target_type = 'key' AND virtual_keys.id = bp.target_id
+LEFT JOIN models ON bp.target_type = 'model' AND models.id = bp.target_id
+ORDER BY bp.created_at ASC, bp.id ASC
+LIMIT $9
+`, pgTime(filters.StartAt), pgTime(filters.EndAt), pgUUID(filters.UserID), pgUUID(filters.KeyID), pgUUID(filters.ProviderID), pgUUID(filters.ModelID), filters.Status, filters.UsageSource, filters.MaxRows)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row BudgetReportRow
+		var policyID pgtype.UUID
+		var actualCost pgtype.Numeric
+		if err := rows.Scan(
+			&policyID,
+			&row.Name,
+			&row.TargetType,
+			&row.TargetID,
+			&row.TargetName,
+			&row.Period,
+			&row.LimitTokens,
+			&row.LimitCurrency,
+			&row.ActualTokens,
+			&actualCost,
+			&row.Currency,
+			&row.ActionOnExceed,
+			&row.IsActive,
+			&row.Status,
+		); err != nil {
+			return err
+		}
+		row.PolicyID = repo.ToUUID(policyID)
+		row.ActualCost = numericString(actualCost)
+		if err := write(row); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (e *Exporter) RunOnce(ctx context.Context) (int, error) {
@@ -252,30 +435,22 @@ func (e *Exporter) runTask(ctx context.Context, task db.ExportTask) error {
 }
 
 func (e *Exporter) writeTask(ctx context.Context, task db.ExportTask, file *os.File) (int, error) {
-	filters, err := e.filters(task.Params)
+	filters, err := e.filters(ctx, task.Params)
 	if err != nil {
 		return 0, err
 	}
-	w := NewCSVWriter(file)
-	if err := w.WriteHeader(); err != nil {
+	var params taskParams
+	if err := json.Unmarshal(task.Params, &params); err != nil {
 		return 0, err
 	}
+	w := NewCSVWriter(file)
 	stopHeartbeat, heartbeatErr := e.startHeartbeat(ctx, task.ID)
 	defer stopHeartbeat()
 	if err := heartbeatErr(); err != nil {
 		return 0, err
 	}
 	recordCount := 0
-	if err := e.query.ExportUsage(ctx, filters, func(row UsageRow) error {
-		if err := w.WriteRow(row); err != nil {
-			return err
-		}
-		recordCount++
-		if err := e.store.HeartbeatExportTask(ctx, task.ID); err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
+	if err := e.writeRows(ctx, task.ID, params.Type, filters, w, &recordCount); err != nil {
 		return 0, err
 	}
 	if err := heartbeatErr(); err != nil {
@@ -285,6 +460,47 @@ func (e *Exporter) writeTask(ctx context.Context, task db.ExportTask, file *os.F
 		return 0, err
 	}
 	return recordCount, nil
+}
+
+func (e *Exporter) writeRows(ctx context.Context, taskID pgtype.UUID, exportType string, filters UsageFilters, w *CSVWriter, recordCount *int) error {
+	heartbeat := func() error {
+		*recordCount = *recordCount + 1
+		return e.store.HeartbeatExportTask(ctx, taskID)
+	}
+	switch exportType {
+	case "usage_summary":
+		if err := w.WriteUsageSummaryHeader(); err != nil {
+			return err
+		}
+		return e.query.ExportUsage(ctx, filters, func(row UsageRow) error {
+			if err := w.WriteUsageSummaryRow(row); err != nil {
+				return err
+			}
+			return heartbeat()
+		})
+	case "usage_events":
+		if err := w.WriteUsageEventsHeader(); err != nil {
+			return err
+		}
+		return e.query.ExportUsageEvents(ctx, filters, func(row UsageEventRow) error {
+			if err := w.WriteUsageEventRow(row); err != nil {
+				return err
+			}
+			return heartbeat()
+		})
+	case "budget_report":
+		if err := w.WriteBudgetReportHeader(); err != nil {
+			return err
+		}
+		return e.query.ExportBudgetReport(ctx, filters, func(row BudgetReportRow) error {
+			if err := w.WriteBudgetReportRow(row); err != nil {
+				return err
+			}
+			return heartbeat()
+		})
+	default:
+		return errors.New("unsupported_export_type")
+	}
 }
 
 func (e *Exporter) startHeartbeat(ctx context.Context, taskID pgtype.UUID) (func(), func() error) {
@@ -342,24 +558,28 @@ func (e *Exporter) startHeartbeat(ctx context.Context, taskID pgtype.UUID) (func
 	return stop, lastErr
 }
 
-func (e *Exporter) filters(raw []byte) (UsageFilters, error) {
+func (e *Exporter) filters(ctx context.Context, raw []byte) (UsageFilters, error) {
 	var params taskParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return UsageFilters{}, err
 	}
-	if params.Type != "usage_summary" {
+	switch params.Type {
+	case "usage_summary", "usage_events", "budget_report":
+	default:
 		return UsageFilters{}, errors.New("unsupported_export_type")
 	}
 	start, end, err := e.rangeFor(params)
 	if err != nil {
 		return UsageFilters{}, err
 	}
-	if end.Sub(start) > time.Duration(e.cfg.MaxRangeDays)*24*time.Hour {
+	maxRangeDays := e.maxRangeDays(ctx)
+	if end.Sub(start) > time.Duration(maxRangeDays)*24*time.Hour {
 		return UsageFilters{}, errors.New("export range exceeds max range days")
 	}
 	maxRows := params.MaxRows
-	if maxRows <= 0 || maxRows > e.cfg.MaxRows {
-		maxRows = e.cfg.MaxRows
+	maxRowsLimit := e.maxRows(ctx)
+	if maxRows <= 0 || maxRows > maxRowsLimit {
+		maxRows = maxRowsLimit
 	}
 	filters := UsageFilters{StartAt: start, EndAt: end, MaxRows: maxRows}
 	if filters.UserID, err = optionalUUID(params.UserID); err != nil {
@@ -374,6 +594,8 @@ func (e *Exporter) filters(raw []byte) (UsageFilters, error) {
 	if filters.ModelID, err = optionalUUID(params.ModelID); err != nil {
 		return UsageFilters{}, err
 	}
+	filters.Status = params.Status
+	filters.UsageSource = params.UsageSource
 	return filters, nil
 }
 
@@ -411,6 +633,30 @@ func (e *Exporter) taskTimeout(ctx context.Context) time.Duration {
 		return e.cfg.TaskTimeout
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+func (e *Exporter) maxRows(ctx context.Context) int {
+	setting, err := e.store.GetSystemSetting(ctx, "export.max_rows")
+	if err != nil {
+		return e.cfg.MaxRows
+	}
+	var rows int
+	if err := json.Unmarshal(setting.ConfigValue, &rows); err != nil || rows <= 0 {
+		return e.cfg.MaxRows
+	}
+	return rows
+}
+
+func (e *Exporter) maxRangeDays(ctx context.Context) int {
+	setting, err := e.store.GetSystemSetting(ctx, "export.max_range_days")
+	if err != nil {
+		return e.cfg.MaxRangeDays
+	}
+	var days int
+	if err := json.Unmarshal(setting.ConfigValue, &days); err != nil || days <= 0 {
+		return e.cfg.MaxRangeDays
+	}
+	return days
 }
 
 func (e *Exporter) fail(ctx context.Context, id pgtype.UUID, tmpPath *string, cause error) error {

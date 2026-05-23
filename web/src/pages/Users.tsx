@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
@@ -55,7 +55,7 @@ export default function Users() {
     roles: [] as string[],
   });
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setError("");
     try {
       const loadedUsers = await listUsers({ limit: pageSize, offset });
@@ -65,11 +65,14 @@ export default function Users() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load users");
     }
-  };
+  }, [canManageRoles, offset]);
 
   useEffect(() => {
-    void loadData();
-  }, [offset]);
+    const timeout = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadData]);
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();

@@ -32,6 +32,10 @@ func NewJWTManager(secret string, expiration time.Duration) *JWTManager {
 	}
 }
 
+func (m *JWTManager) Secret() string {
+	return string(m.secret)
+}
+
 func (m *JWTManager) Generate(userID uuid.UUID, username string, roles []string) (string, error) {
 	claims := &Claims{
 		RegisteredClaims: jwt.RegisteredClaims{

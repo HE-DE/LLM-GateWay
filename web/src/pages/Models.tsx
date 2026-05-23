@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   createModel,
@@ -52,7 +52,7 @@ export default function Models() {
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider.name])), [providers]);
   const modelById = useMemo(() => new Map(models.map((model) => [model.id, model.platform_name])), [models]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setError("");
     try {
       const [loadedProviders, loadedModels, loadedPrices] = await Promise.all([
@@ -66,11 +66,14 @@ export default function Models() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load models");
     }
-  };
+  }, [enabledFilter]);
 
   useEffect(() => {
-    void loadData();
-  }, [enabledFilter]);
+    const timeout = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadData]);
 
   const startCreate = () => {
     setEditingId("");

@@ -40,7 +40,13 @@ DO UPDATE SET
     total_tokens = daily_aggregates.total_tokens + EXCLUDED.total_tokens,
     upstream_cost = daily_aggregates.upstream_cost + EXCLUDED.upstream_cost,
     internal_cost = daily_aggregates.internal_cost + EXCLUDED.internal_cost,
-    avg_latency_ms = EXCLUDED.avg_latency_ms,
+    avg_latency_ms = (
+        (
+            daily_aggregates.avg_latency_ms::bigint * daily_aggregates.request_count::bigint
+        ) + (
+            EXCLUDED.avg_latency_ms::bigint * EXCLUDED.request_count::bigint
+        )
+    ) / NULLIF(daily_aggregates.request_count + EXCLUDED.request_count, 0),
     estimated_count = daily_aggregates.estimated_count + EXCLUDED.estimated_count,
     updated_at = now();
 
@@ -60,7 +66,9 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($3::uuid IS NULL OR user_id = $3)
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
-  AND ($6::uuid IS NULL OR model_id = $6);
+  AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8);
 
 -- name: UsageDaily :many
 SELECT
@@ -80,6 +88,8 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
   AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 GROUP BY 1
 ORDER BY 1 ASC;
 
@@ -118,6 +128,8 @@ WHERE usage_events.created_at >= sqlc.arg(start_at) AND usage_events.created_at 
   AND (sqlc.narg(key_id)::uuid IS NULL OR usage_events.key_id = sqlc.narg(key_id))
   AND (sqlc.narg(provider_id)::uuid IS NULL OR usage_events.provider_id = sqlc.narg(provider_id))
   AND (sqlc.narg(model_id)::uuid IS NULL OR usage_events.model_id = sqlc.narg(model_id))
+  AND (sqlc.narg(status)::text IS NULL OR usage_events.request_status = sqlc.narg(status)::text)
+  AND (sqlc.narg(usage_source)::text IS NULL OR usage_events.usage_source = sqlc.narg(usage_source)::text)
 GROUP BY 1, 2
 ORDER BY request_count DESC, group_name ASC
 LIMIT sqlc.arg(limit_rows) OFFSET sqlc.arg(offset_rows);
@@ -154,5 +166,7 @@ WHERE created_at >= $1 AND created_at < $2
   AND ($4::uuid IS NULL OR key_id = $4)
   AND ($5::uuid IS NULL OR provider_id = $5)
   AND ($6::uuid IS NULL OR model_id = $6)
+  AND (NULLIF($7::text, '') IS NULL OR request_status = $7)
+  AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 ORDER BY created_at DESC
-LIMIT $7 OFFSET $8;
+LIMIT $9 OFFSET $10;
