@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/company/llm-gateway/internal/db"
 	"github.com/company/llm-gateway/internal/repo"
@@ -100,6 +102,7 @@ func (h *ModelHandler) Update(c *gin.Context) {
 	row, err := h.repo.UpdateModel(c.Request.Context(), db.UpdateModelParams{
 		ID:               repo.ToPgUUID(id),
 		ProviderID:       repo.ToPgUUID(providerID),
+		PlatformName:     req.PlatformName,
 		UpstreamName:     req.UpstreamName,
 		IsEnabled:        req.IsEnabled,
 		MaxContextTokens: req.MaxContextTokens,
@@ -111,6 +114,38 @@ func (h *ModelHandler) Update(c *gin.Context) {
 	}
 	auditFromRequest(c, h.repo, "model.update", "model", id)
 	c.JSON(http.StatusOK, modelResponse(row))
+}
+
+func (h *ModelHandler) Delete(c *gin.Context) {
+	id, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	if _, err := h.repo.GetModelByID(c.Request.Context(), repo.ToPgUUID(id)); err != nil {
+		writeDBReadError(c, err)
+		return
+	}
+	err := h.repo.InTx(c.Request.Context(), func(q *repo.Queries) error {
+		if err := q.DeleteModelPricesByModelID(c.Request.Context(), repo.ToPgUUID(id)); err != nil {
+			return err
+		}
+		return q.DeleteModel(c.Request.Context(), repo.ToPgUUID(id))
+	})
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			c.JSON(http.StatusConflict, gin.H{"error": "model_in_use"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	auditFromRequest(c, h.repo, "model.delete", "model", id)
+	c.Status(http.StatusNoContent)
+}
+
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }
 
 func modelResponse(row db.Model) gin.H {

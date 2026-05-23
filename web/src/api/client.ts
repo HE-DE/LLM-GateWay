@@ -246,6 +246,10 @@ export function updateModel(id: string, body: ModelRequest): Promise<Model> {
   return request<Model>(`/models/${id}`, { method: "PUT", body: JSON.stringify(body) });
 }
 
+export function deleteModel(id: string): Promise<null> {
+  return request<null>(`/models/${id}`, { method: "DELETE" });
+}
+
 export type Price = {
   id: string;
   model_id: string;

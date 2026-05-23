@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import ConfirmDialog from "../components/ConfirmDialog";
 import {
   createModel,
   createPrice,
+  deleteModel,
   listModels,
   listPrices,
   listProviders,
@@ -48,6 +50,7 @@ export default function Models() {
   const [editingId, setEditingId] = useState("");
   const [modelForm, setModelForm] = useState<ModelRequest>(modelDefaults);
   const [priceForm, setPriceForm] = useState<PriceRequest>(priceDefaults);
+  const [deleteTarget, setDeleteTarget] = useState<Model | null>(null);
 
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider.name])), [providers]);
   const modelById = useMemo(() => new Map(models.map((model) => [model.id, model.platform_name])), [models]);
@@ -128,6 +131,25 @@ export default function Models() {
     }
   };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    setError("");
+    try {
+      await deleteModel(deleteTarget.id);
+      if (editingId === deleteTarget.id) {
+        setEditingId("");
+        setModelForm(modelDefaults);
+      }
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除模型失败");
+      setDeleteTarget(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
@@ -149,7 +171,7 @@ export default function Models() {
               <option key={provider.id} value={provider.id}>{provider.name}</option>
             ))}
           </select>
-          <input className={inputClass} placeholder="平台模型名" value={modelForm.platform_name} onChange={(e) => setModelForm({ ...modelForm, platform_name: e.target.value })} required disabled={Boolean(editingId)} />
+          <input className={inputClass} placeholder="平台模型名" value={modelForm.platform_name} onChange={(e) => setModelForm({ ...modelForm, platform_name: e.target.value })} required />
           <input className={inputClass} placeholder="上游模型名" value={modelForm.upstream_name} onChange={(e) => setModelForm({ ...modelForm, upstream_name: e.target.value })} required />
           <select className={inputClass} value={String(modelForm.is_enabled)} onChange={(e) => setModelForm({ ...modelForm, is_enabled: e.target.value === "true" })}>
             <option value="true">启用</option>
@@ -192,7 +214,10 @@ export default function Models() {
                   <td className="px-4 py-3">{model.is_enabled ? "启用" : "禁用"}</td>
                   <td className="px-4 py-3">{model.max_context_tokens} 上下文 / {model.max_output_tokens} 输出</td>
                   <td className="px-4 py-3 text-right">
-                    <button type="button" className={secondaryButtonClass} onClick={() => startEdit(model)}>编辑</button>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" className={secondaryButtonClass} onClick={() => startEdit(model)}>编辑</button>
+                      <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50" onClick={() => setDeleteTarget(model)}>删除</button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -253,6 +278,15 @@ export default function Models() {
           </table>
         </div>
       </section>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除模型"
+        message={`确认删除 ${deleteTarget?.platform_name || "该模型"}？已有用量或日志引用时系统会拒绝删除。`}
+        confirmLabel="删除"
+        variant="danger"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

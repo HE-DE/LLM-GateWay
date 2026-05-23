@@ -136,6 +136,7 @@ func run() error {
 		admin.GET("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.List)
 		admin.POST("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.Create)
 		admin.PUT("/models/:id", auth.RequireRoles("super_admin", "admin"), modelHandler.Update)
+		admin.DELETE("/models/:id", auth.RequireRoles("super_admin", "admin"), modelHandler.Delete)
 		admin.GET("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.List)
 		admin.POST("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.Create)
 		admin.GET("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.List)

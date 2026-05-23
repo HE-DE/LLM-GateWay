@@ -550,6 +550,105 @@ func TestPhase3ManagementProviderModelPriceBudgetAPIs(t *testing.T) {
 	})
 }
 
+func TestPhase3ManagementModelUpdatePlatformNameAndDelete(t *testing.T) {
+	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
+	testutil.SeedUser(t, q.Queries, "root-phase3-model-edit", "password123", "super_admin")
+	token := loginSettingsIntegration(t, router, "root-phase3-model-edit", "password123")
+
+	provider, err := q.CreateProvider(context.Background(), db.CreateProviderParams{
+		Name:            "phase3-model-edit-provider",
+		ProviderType:    "deepseek",
+		BaseUrl:         "https://deepseek.example",
+		ApiKeyEncrypted: "placeholder",
+		IsEnabled:       true,
+		CircuitState:    "closed",
+	})
+	require.NoError(t, err)
+	model, err := q.CreateModel(context.Background(), db.CreateModelParams{
+		ProviderID:       provider.ID,
+		PlatformName:     "phase3-model-before",
+		UpstreamName:     "deepseek-chat",
+		IsEnabled:        true,
+		MaxContextTokens: 4096,
+		MaxOutputTokens:  1024,
+	})
+	require.NoError(t, err)
+	modelID := repo.ToUUID(model.ID).String()
+
+	updateModel := performSettingsIntegrationJSON(router, http.MethodPut, "/api/admin/models/"+modelID, token, gin.H{
+		"provider_id":        repo.ToUUID(provider.ID).String(),
+		"platform_name":      "phase3-model-after",
+		"upstream_name":      "deepseek-reasoner",
+		"is_enabled":         true,
+		"max_context_tokens": 8192,
+		"max_output_tokens":  2048,
+	})
+	require.Equal(t, http.StatusOK, updateModel.Code, updateModel.Body.String())
+	assert.Contains(t, updateModel.Body.String(), "phase3-model-after")
+	storedModel, err := q.GetModelByID(context.Background(), model.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "phase3-model-after", storedModel.PlatformName)
+	assert.Equal(t, "deepseek-reasoner", storedModel.UpstreamName)
+
+	deleteModel := performSettingsIntegrationJSON(router, http.MethodDelete, "/api/admin/models/"+modelID, token, nil)
+	require.Equal(t, http.StatusNoContent, deleteModel.Code, deleteModel.Body.String())
+	_, err = q.GetModelByID(context.Background(), model.ID)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	assertAuditActions(t, rawDB, []string{"model.update", "model.delete"})
+}
+
+func TestPhase3ManagementDeleteModelInUseReturnsConflict(t *testing.T) {
+	router, q, _, _ := setupPhase3ManagementRouter(t)
+	testutil.SeedUser(t, q.Queries, "root-phase3-model-delete-conflict", "password123", "super_admin")
+	token := loginSettingsIntegration(t, router, "root-phase3-model-delete-conflict", "password123")
+	user := testutil.SeedUser(t, q.Queries, "phase3-model-delete-conflict-user", "password123", "user")
+
+	provider, err := q.CreateProvider(context.Background(), db.CreateProviderParams{
+		Name:            "phase3-model-delete-conflict-provider",
+		ProviderType:    "deepseek",
+		BaseUrl:         "https://deepseek.example",
+		ApiKeyEncrypted: "placeholder",
+		IsEnabled:       true,
+		CircuitState:    "closed",
+	})
+	require.NoError(t, err)
+	model, err := q.CreateModel(context.Background(), db.CreateModelParams{
+		ProviderID:       provider.ID,
+		PlatformName:     "phase3-model-delete-conflict",
+		UpstreamName:     "deepseek-chat",
+		IsEnabled:        true,
+		MaxContextTokens: 4096,
+		MaxOutputTokens:  1024,
+	})
+	require.NoError(t, err)
+	key, err := q.CreateKey(context.Background(), db.CreateKeyParams{
+		UserID:    user.ID,
+		KeyHash:   "phase3-model-delete-conflict-key-hash",
+		KeyPrefix: "sk-test",
+		Name:      "phase3-model-delete-conflict-key",
+		Status:    "active",
+		ExpiresAt: pgtype.Timestamptz{},
+	})
+	require.NoError(t, err)
+	_, err = q.InsertGatewayRequestLog(context.Background(), db.InsertGatewayRequestLogParams{
+		RequestID:  "phase3-model-delete-conflict-request",
+		UserID:     user.ID,
+		KeyID:      key.ID,
+		ProviderID: provider.ID,
+		ModelID:    model.ID,
+		Status:     "rejected",
+		ErrorCode:  "test",
+		HttpStatus: 403,
+	})
+	require.NoError(t, err)
+
+	deleteModel := performSettingsIntegrationJSON(router, http.MethodDelete, "/api/admin/models/"+repo.ToUUID(model.ID).String(), token, nil)
+	require.Equal(t, http.StatusConflict, deleteModel.Code, deleteModel.Body.String())
+	assert.Contains(t, deleteModel.Body.String(), "model_in_use")
+	_, err = q.GetModelByID(context.Background(), model.ID)
+	require.NoError(t, err)
+}
+
 func TestPhase3ManagementPreInvalidationFailurePreventsMutation(t *testing.T) {
 	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
 	testutil.SeedUser(t, q.Queries, "root-phase3-cache", "password123", "super_admin")
@@ -783,6 +882,7 @@ func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3Management
 		admin.GET("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.List)
 		admin.POST("/models", auth.RequireRoles("super_admin", "admin"), modelHandler.Create)
 		admin.PUT("/models/:id", auth.RequireRoles("super_admin", "admin"), modelHandler.Update)
+		admin.DELETE("/models/:id", auth.RequireRoles("super_admin", "admin"), modelHandler.Delete)
 		admin.GET("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.List)
 		admin.POST("/prices", auth.RequireRoles("super_admin", "admin"), priceHandler.Create)
 		admin.GET("/budgets", auth.RequireRoles("super_admin", "admin"), budgetHandler.List)

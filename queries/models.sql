@@ -21,13 +21,20 @@ SELECT * FROM models ORDER BY platform_name ASC;
 -- name: UpdateModel :one
 UPDATE models
 SET provider_id = $2,
-    upstream_name = $3,
-    is_enabled = $4,
-    max_context_tokens = $5,
-    max_output_tokens = $6,
+    platform_name = $3,
+    upstream_name = $4,
+    is_enabled = $5,
+    max_context_tokens = $6,
+    max_output_tokens = $7,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: DeleteModelPricesByModelID :exec
+DELETE FROM model_prices WHERE model_id = $1;
+
+-- name: DeleteModel :exec
+DELETE FROM models WHERE id = $1;
 
 -- name: ListAllowedModelsForKey :many
 SELECT m.*
