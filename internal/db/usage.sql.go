@@ -708,3 +708,86 @@ func (q *Queries) UsageSummary(ctx context.Context, arg UsageSummaryParams) (Usa
 	)
 	return i, err
 }
+
+const usageTrend = `-- name: UsageTrend :many
+SELECT
+    date_trunc($1::text, usage_events.created_at)::timestamptz AS bucket_at,
+    CASE
+        WHEN $2::text = 'user' THEN usage_events.user_id::text
+        WHEN $2::text = 'key' THEN usage_events.key_id::text
+        WHEN $2::text = 'model' THEN usage_events.model_id::text
+    END AS group_id,
+    CASE
+        WHEN $2::text = 'user' THEN users.username
+        WHEN $2::text = 'key' THEN virtual_keys.name
+        WHEN $2::text = 'model' THEN models.platform_name
+    END AS group_name,
+    coalesce(sum(usage_events.input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(usage_events.output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(usage_events.total_tokens), 0)::bigint AS total_tokens
+FROM usage_events
+JOIN users ON users.id = usage_events.user_id
+JOIN virtual_keys ON virtual_keys.id = usage_events.key_id
+JOIN models ON models.id = usage_events.model_id
+WHERE usage_events.created_at >= $3
+  AND usage_events.created_at < $4
+  AND ($5::uuid IS NULL OR usage_events.user_id = $5)
+  AND ($6::uuid IS NULL OR usage_events.key_id = $6)
+  AND ($7::uuid IS NULL OR usage_events.model_id = $7)
+GROUP BY 1, 2, 3
+ORDER BY 1 ASC, total_tokens DESC, group_name ASC
+`
+
+type UsageTrendParams struct {
+	Bucket  string             `json:"bucket"`
+	GroupBy string             `json:"group_by"`
+	StartAt pgtype.Timestamptz `json:"start_at"`
+	EndAt   pgtype.Timestamptz `json:"end_at"`
+	UserID  pgtype.UUID        `json:"user_id"`
+	KeyID   pgtype.UUID        `json:"key_id"`
+	ModelID pgtype.UUID        `json:"model_id"`
+}
+
+type UsageTrendRow struct {
+	BucketAt     pgtype.Timestamptz `json:"bucket_at"`
+	GroupID      interface{}        `json:"group_id"`
+	GroupName    interface{}        `json:"group_name"`
+	InputTokens  int64              `json:"input_tokens"`
+	OutputTokens int64              `json:"output_tokens"`
+	TotalTokens  int64              `json:"total_tokens"`
+}
+
+func (q *Queries) UsageTrend(ctx context.Context, arg UsageTrendParams) ([]UsageTrendRow, error) {
+	rows, err := q.db.Query(ctx, usageTrend,
+		arg.Bucket,
+		arg.GroupBy,
+		arg.StartAt,
+		arg.EndAt,
+		arg.UserID,
+		arg.KeyID,
+		arg.ModelID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageTrendRow
+	for rows.Next() {
+		var i UsageTrendRow
+		if err := rows.Scan(
+			&i.BucketAt,
+			&i.GroupID,
+			&i.GroupName,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.TotalTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

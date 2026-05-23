@@ -26,8 +26,8 @@ CREATE INDEX idx_export_download_tokens_task
 
 INSERT INTO system_settings (config_key, config_value, description)
 VALUES
-    ('export.max_rows', '100000'::jsonb, 'Maximum rows per export task'),
-    ('export.max_range_days', '366'::jsonb, 'Maximum date range for export tasks'),
-    ('export.task_timeout_seconds', '1800'::jsonb, 'Maximum running time for one export task'),
-    ('admin.rate_limit_per_minute', '120'::jsonb, 'Default per-admin request limit'),
-    ('web.session_timeout_minutes', '1440'::jsonb, 'Web console session timeout');
+    ('export.max_rows', '100000'::jsonb, '单个导出任务最多允许导出的行数'),
+    ('export.max_range_days', '366'::jsonb, '导出任务允许选择的最大日期范围天数'),
+    ('export.task_timeout_seconds', '1800'::jsonb, '单个导出任务允许运行的最长秒数'),
+    ('admin.rate_limit_per_minute', '120'::jsonb, '每个管理员账号每分钟允许的通用 Admin API 请求数'),
+    ('web.session_timeout_minutes', '1440'::jsonb, 'Web 控制台新登录会话的有效分钟数');

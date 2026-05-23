@@ -61,6 +61,10 @@ func (fakeUsageStore) ListUsageEventsFiltered(ctx context.Context, arg db.ListUs
 	}}, nil
 }
 
+func (fakeUsageStore) UsageTrend(ctx context.Context, arg db.UsageTrendParams) ([]db.UsageTrendRow, error) {
+	return nil, nil
+}
+
 func TestUsageSummaryRejectsInvalidStartAt(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

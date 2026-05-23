@@ -5,7 +5,7 @@ import { createProvider, listProviders, updateProvider, type Provider, type Prov
 
 const emptyForm: ProviderRequest = {
   name: "",
-  provider_type: "deepseek",
+  provider_type: "",
   base_url: "",
   api_key_replacement: "",
   is_enabled: true,
@@ -20,6 +20,7 @@ export default function Providers() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState("");
+  const [isFormOpen, setIsFormOpen] = useState(false);
   const [form, setForm] = useState<ProviderRequest>(emptyForm);
   const [statusTarget, setStatusTarget] = useState<Provider | null>(null);
 
@@ -42,10 +43,12 @@ export default function Providers() {
   const startCreate = () => {
     setEditingId("");
     setForm(emptyForm);
+    setIsFormOpen(true);
   };
 
   const startEdit = (provider: Provider) => {
     setEditingId(provider.id);
+    setIsFormOpen(true);
     setForm({
       name: provider.name,
       provider_type: provider.provider_type,
@@ -67,6 +70,7 @@ export default function Providers() {
       }
       setEditingId("");
       setForm(emptyForm);
+      setIsFormOpen(false);
       await loadProviders();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存供应商失败");
@@ -109,7 +113,7 @@ export default function Providers() {
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4">
+      {isFormOpen && <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={saveProvider}>
           <input className={inputClass} placeholder="名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <input className={inputClass} placeholder="供应商类型" value={form.provider_type} onChange={(e) => setForm({ ...form, provider_type: e.target.value })} required />
@@ -129,10 +133,10 @@ export default function Providers() {
           </select>
           <div className="flex gap-2 xl:col-span-2">
             <button className={buttonClass} type="submit">{editingId ? "更新供应商" : "创建供应商"}</button>
-            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>取消</button>}
+            <button type="button" className={secondaryButtonClass} onClick={() => { setEditingId(""); setForm(emptyForm); setIsFormOpen(false); }}>取消</button>
           </div>
         </form>
-      </section>
+      </section>}
 
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
         <div className="overflow-x-auto">

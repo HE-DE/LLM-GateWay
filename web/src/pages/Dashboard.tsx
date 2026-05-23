@@ -1,14 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { LineChart, type LineSeriesOption } from "echarts/charts";
+import { GridComponent, LegendComponent, TooltipComponent, type GridComponentOption, type LegendComponentOption, type TooltipComponentOption } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import * as echarts from "echarts/core";
+import type { ComposeOption, ECharts } from "echarts/core";
 
 import {
   getTodayUsage,
   getUsageSummary,
+  getUsageTrend,
   listExports,
   listProviders,
   type ExportTask,
   type Provider,
   type TodayUsage,
+  type UsageTrend,
+  type UsageTrendPoint,
   type UsageTotals,
 } from "../api/client";
 import { getSession, isAdminSession } from "../auth";
@@ -25,6 +33,36 @@ const emptySummary: UsageTotals = {
   estimated_count: 0,
 };
 
+type TrendRange = "24h" | "7d" | "month";
+type TrendGroupBy = "model" | "user" | "key";
+
+const emptyTrend: UsageTrend = {
+  range: "7d",
+  bucket: "day",
+  group_by: "model",
+  start_at: "",
+  end_at: "",
+  points: [],
+};
+
+const rangeLabels: Record<TrendRange, string> = {
+  "24h": "近 24 小时",
+  "7d": "近 7 天",
+  month: "本月",
+};
+
+const groupLabels: Record<TrendGroupBy, string> = {
+  model: "按模型",
+  user: "按用户",
+  key: "按 Key",
+};
+
+const trendColors = ["#2563eb", "#10b981", "#f59e0b", "#7c3aed", "#06b6d4"];
+
+type TrendChartOption = ComposeOption<LineSeriesOption | GridComponentOption | TooltipComponentOption | LegendComponentOption>;
+
+echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+
 export default function Dashboard() {
   const session = getSession();
   const isAdmin = isAdminSession(session);
@@ -33,6 +71,11 @@ export default function Dashboard() {
   const [weekSummary, setWeekSummary] = useState<UsageTotals>(emptySummary);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [exports, setExports] = useState<ExportTask[]>([]);
+  const [trendRange, setTrendRange] = useState<TrendRange>("7d");
+  const [trendGroupBy, setTrendGroupBy] = useState<TrendGroupBy>("model");
+  const [trend, setTrend] = useState<UsageTrend>(emptyTrend);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const [trendError, setTrendError] = useState("");
 
   useEffect(() => {
     getTodayUsage()
@@ -58,6 +101,33 @@ export default function Dashboard() {
       listExports({ limit: 20 }).then(setExports).catch(() => setExports([]));
     }
   }, [isAdmin]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTrend() {
+      setTrendLoading(true);
+      setTrendError("");
+      try {
+        const data = await getUsageTrend({ range: trendRange, group_by: trendGroupBy });
+        if (!cancelled) {
+          setTrend(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setTrend(emptyTrend);
+          setTrendError(err instanceof Error ? err.message : "加载用量趋势失败");
+        }
+      } finally {
+        if (!cancelled) {
+          setTrendLoading(false);
+        }
+      }
+    }
+    void loadTrend();
+    return () => {
+      cancelled = true;
+    };
+  }, [trendGroupBy, trendRange]);
 
   const circuitCounts = useMemo(() => countBy(providers, (provider) => provider.circuit_state || "unknown"), [providers]);
   const exportCounts = useMemo(() => countBy(exports, (task) => task.status || "unknown"), [exports]);
@@ -91,6 +161,35 @@ export default function Dashboard() {
         <Stat label="7 天 Token" value={formatNumber(weekSummary.total_tokens)} />
         <Stat label="7 天错误" value={formatNumber(weekSummary.error_count)} />
         <Stat label="7 天内部成本" value={formatMoney(weekSummary.internal_cost)} />
+      </section>
+
+      <section className="overflow-hidden rounded-[28px] bg-white shadow-sm">
+        <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="text-sm font-medium text-emerald-600">用量统计图</div>
+            <h2 className="mt-1 text-lg font-semibold text-slate-950">Token 消耗趋势</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {rangeLabels[trendRange]} · {groupLabels[trendGroupBy]} · 总 Token 多折线趋势
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <select className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100" value={trendGroupBy} onChange={(event) => setTrendGroupBy(event.target.value as TrendGroupBy)}>
+              <option value="model">按模型</option>
+              {isAdmin && <option value="user">按用户</option>}
+              <option value="key">按 Key</option>
+            </select>
+            <select className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100" value={trendRange} onChange={(event) => setTrendRange(event.target.value as TrendRange)}>
+              <option value="24h">近 24 小时</option>
+              <option value="7d">近 7 天</option>
+              <option value="month">本月</option>
+            </select>
+          </div>
+        </div>
+        {trendError ? (
+          <div className="p-5 text-sm text-red-600">{trendError}</div>
+        ) : (
+          <TokenTrendChart trend={trend} loading={trendLoading} />
+        )}
       </section>
 
       {isAdmin ? (
@@ -144,6 +243,96 @@ export default function Dashboard() {
   );
 }
 
+function TokenTrendChart({ trend, loading }: { trend: UsageTrend; loading: boolean }) {
+  const chartRef = useRef<HTMLDivElement | null>(null);
+  const instanceRef = useRef<ECharts | null>(null);
+  const chart = useMemo(() => buildChartData(trend.points), [trend.points]);
+  const groups = useMemo(() => chart.groups.slice(0, 5), [chart.groups]);
+  const option = useMemo<TrendChartOption>(() => ({
+    color: trendColors,
+    grid: { top: 54, right: 22, bottom: 38, left: 64 },
+    legend: {
+      top: 10,
+      left: 8,
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: "#475569", fontSize: 12 },
+      type: "scroll",
+    },
+    tooltip: { trigger: "axis" },
+    xAxis: {
+      type: "category",
+      boundaryGap: false,
+      data: chart.buckets.map((bucket) => formatBucket(bucket, trend.bucket)),
+      axisLine: { lineStyle: { color: "#cbd5e1" } },
+      axisTick: { show: false },
+      axisLabel: { color: "#64748b" },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: {
+        color: "#64748b",
+        formatter: (value: number | string) => formatCompact(Number(value)),
+      },
+      splitLine: { lineStyle: { color: "#e2e8f0" } },
+    },
+    series: groups.map((group) => ({
+      name: group.name,
+      type: "line",
+      smooth: true,
+      symbol: "circle",
+      symbolSize: 6,
+      showSymbol: chart.buckets.length <= 24,
+      lineStyle: { width: 3 },
+      emphasis: { focus: "series" },
+      data: chart.buckets.map((bucket) => group.points.get(bucket)?.total_tokens || 0),
+    })),
+  }), [chart.buckets, groups, trend.bucket]);
+
+  useEffect(() => {
+    if (!chartRef.current) {
+      return;
+    }
+    const instance = echarts.init(chartRef.current, undefined, { renderer: "canvas" });
+    instanceRef.current = instance;
+    const observer = new ResizeObserver(() => instance.resize());
+    observer.observe(chartRef.current);
+    return () => {
+      observer.disconnect();
+      instance.dispose();
+      instanceRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const instance = instanceRef.current;
+    if (!instance) {
+      return;
+    }
+    if (loading) {
+      instance.showLoading("default", { text: "正在加载趋势..." });
+    } else {
+      instance.hideLoading();
+    }
+    instance.setOption(option, true);
+  }, [loading, option]);
+
+  return (
+    <div className="p-5">
+      <div className="mb-4 flex flex-wrap items-center gap-4 text-xs text-slate-500">
+        <span>{loading ? "正在加载趋势..." : `共 ${formatNumber(trend.points.length)} 个趋势点`}</span>
+        <span>总 Token {formatCompact(chart.total)}</span>
+      </div>
+      <div className="overflow-x-auto">
+        <div ref={chartRef} className="h-[320px] min-w-[760px] rounded-[22px] bg-slate-50" role="img" aria-label="Token 消耗趋势图" />
+      </div>
+      {groups.length === 0 ? (
+        <div className="mt-4 text-sm text-slate-500">暂无可展示的 Token 趋势数据。</div>
+      ) : null}
+    </div>
+  );
+}
+
 function Stat({ label, value, compact = false, tone = "slate" }: { label: string; value: string; compact?: boolean; tone?: "slate" | "green" }) {
   return (
     <div className={compact ? "rounded-2xl bg-slate-50 p-3" : "rounded-[28px] bg-white p-5 shadow-sm"}>
@@ -179,6 +368,42 @@ function formatCost(micros: number | string | null | undefined, fallback: number
     }
   }
   return formatMoney(fallback);
+}
+
+function buildChartData(points: UsageTrendPoint[]) {
+  const buckets = Array.from(new Set(points.map((point) => point.bucket))).sort();
+  const byGroup = new Map<string, { id: string; name: string; total: number; points: Map<string, UsageTrendPoint> }>();
+  for (const point of points) {
+    const existing = byGroup.get(point.group_id) || { id: point.group_id, name: point.group_name || point.group_id, total: 0, points: new Map<string, UsageTrendPoint>() };
+    existing.total += point.total_tokens;
+    existing.points.set(point.bucket, point);
+    byGroup.set(point.group_id, existing);
+  }
+  const groups = Array.from(byGroup.values()).sort((a, b) => b.total - a.total);
+  const max = points.reduce((value, point) => Math.max(value, point.total_tokens), 0);
+  const total = points.reduce((value, point) => value + point.total_tokens, 0);
+  return { buckets, groups, max, total };
+}
+
+function formatCompact(value: number) {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toLocaleString(undefined, { maximumFractionDigits: 1 })}K`;
+  }
+  return Math.round(value).toLocaleString();
+}
+
+function formatBucket(value: string, bucket: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return value;
+  }
+  if (bucket === "hour") {
+    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString(undefined, { month: "2-digit", day: "2-digit" });
 }
 
 function stateLabel(value: string) {

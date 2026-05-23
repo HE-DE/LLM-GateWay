@@ -793,6 +793,7 @@ func setupPhase3ManagementRouterWithLimits(t *testing.T, limits phase3Management
 		admin.GET("/usage/daily", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Daily)
 		admin.GET("/usage/breakdown", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Breakdown)
 		admin.GET("/usage/events", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Events)
+		admin.GET("/usage/trend", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Trend)
 	}
 
 	return router, q, phase3ManagementDB{

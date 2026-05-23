@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 
 import ConfirmDialog from "../components/ConfirmDialog";
-import { createBudget, listBudgets, updateBudget, type Budget, type BudgetRequest } from "../api/client";
+import {
+  createBudget,
+  listBudgets,
+  listKeys,
+  listModels,
+  listUsers,
+  updateBudget,
+  type Budget,
+  type BudgetRequest,
+  type Model,
+  type User,
+  type VirtualKey,
+} from "../api/client";
 
 const defaults: BudgetRequest = {
   name: "",
@@ -20,6 +32,9 @@ const secondaryButtonClass = "rounded-md border border-slate-300 px-3 py-2 text-
 
 export default function Budgets() {
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [keys, setKeys] = useState<VirtualKey[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [error, setError] = useState("");
   const [form, setForm] = useState<BudgetRequest>(defaults);
   const [filter, setFilter] = useState({ target_type: "", target_id: "", is_active: "" });
@@ -44,6 +59,24 @@ export default function Budgets() {
     }, 0);
     return () => window.clearTimeout(timeout);
   }, [loadBudgets]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(async () => {
+      try {
+        const [loadedUsers, loadedKeys, loadedModels] = await Promise.all([
+          listUsers({ limit: 200 }),
+          listKeys(),
+          listModels("all"),
+        ]);
+        setUsers(loadedUsers);
+        setKeys(loadedKeys);
+        setModels(loadedModels);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "加载预算目标失败");
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   const saveBudget = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -87,19 +120,26 @@ export default function Budgets() {
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={saveBudget}>
           <input className={inputClass} placeholder="名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <select className={inputClass} value={form.target_type} onChange={(e) => setForm({ ...form, target_type: e.target.value, target_id: e.target.value === "global" ? null : form.target_id })}>
+          <select className={inputClass} value={form.target_type} onChange={(e) => setForm({ ...form, target_type: e.target.value, target_id: e.target.value === "global" ? null : "" })}>
             <option value="global">全局</option>
             <option value="user">用户</option>
             <option value="key">Key</option>
             <option value="model">模型</option>
           </select>
-          <input className={inputClass} placeholder="目标 ID" value={form.target_id || ""} onChange={(e) => setForm({ ...form, target_id: e.target.value })} disabled={form.target_type === "global"} />
+          <select className={inputClass} value={form.target_id || ""} onChange={(e) => setForm({ ...form, target_id: e.target.value })} disabled={form.target_type === "global"} required={form.target_type !== "global"}>
+            {targetOptions(form.target_type, users, keys, models).map((option) => (
+              <option key={option.value || "empty"} value={option.value}>{option.label}</option>
+            ))}
+          </select>
           <select className={inputClass} value={form.budget_type} onChange={(e) => setForm({ ...form, budget_type: e.target.value })}>
             <option value="daily">每日</option>
             <option value="monthly">每月</option>
             <option value="total">总量</option>
           </select>
-          <input className={inputClass} placeholder="金额上限" value={form.limit_currency || ""} onChange={(e) => setForm({ ...form, limit_currency: e.target.value })} />
+          <div className="flex rounded-md border border-slate-300 focus-within:ring-2 focus-within:ring-slate-400">
+            <input className="min-w-0 flex-1 rounded-l-md px-3 py-2 text-sm focus:outline-none" placeholder="金额上限" value={form.limit_currency || ""} onChange={(e) => setForm({ ...form, limit_currency: e.target.value })} />
+            <span className="flex items-center rounded-r-md border-l border-slate-300 bg-slate-50 px-3 text-sm text-slate-500">CNY</span>
+          </div>
           <input className={inputClass} placeholder="Token 上限" type="number" min="1" value={form.limit_tokens || ""} onChange={(e) => setForm({ ...form, limit_tokens: e.target.value ? Number(e.target.value) : null })} />
           <select className={inputClass} value={form.action_on_exceed} onChange={(e) => setForm({ ...form, action_on_exceed: e.target.value })}>
             <option value="block">阻断</option>
@@ -114,14 +154,18 @@ export default function Budgets() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="grid gap-3 md:grid-cols-3">
-          <select className={inputClass} value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
+          <select className={inputClass} value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value, target_id: "" })}>
             <option value="">全部目标</option>
             <option value="global">全局</option>
             <option value="user">用户</option>
             <option value="key">Key</option>
             <option value="model">模型</option>
           </select>
-          <input className={inputClass} placeholder="目标 ID 过滤" value={filter.target_id} onChange={(e) => setFilter({ ...filter, target_id: e.target.value })} />
+          <select className={inputClass} value={filter.target_id} onChange={(e) => setFilter({ ...filter, target_id: e.target.value })} disabled={filter.target_type === "" || filter.target_type === "global"}>
+            {filterTargetOptions(filter.target_type, users, keys, models).map((option) => (
+              <option key={option.value || "empty"} value={option.value}>{option.label}</option>
+            ))}
+          </select>
           <select className={inputClass} value={filter.is_active} onChange={(e) => setFilter({ ...filter, is_active: e.target.value })}>
             <option value="">全部状态</option>
             <option value="true">启用</option>
@@ -194,4 +238,42 @@ function budgetTypeLabel(value: string) {
 function actionLabel(value: string) {
   const labels: Record<string, string> = { block: "阻断", alert_only: "仅告警", reduce_rate: "降速" };
   return labels[value] || value;
+}
+
+function targetOptions(targetType: string, users: User[], keys: VirtualKey[], models: Model[]) {
+  if (targetType === "global") {
+    return [{ value: "", label: "全局无需选择目标" }];
+  }
+  if (targetType === "user") {
+    return [
+      { value: "", label: "选择用户" },
+      ...users.map((user) => ({ value: user.id, label: `${user.display_name || user.username} (${user.username})` })),
+    ];
+  }
+  if (targetType === "key") {
+    return [
+      { value: "", label: "选择 Key" },
+      ...keys.map((key) => ({ value: key.id, label: `${key.name} (${key.masked_key})` })),
+    ];
+  }
+  if (targetType === "model") {
+    return [
+      { value: "", label: "选择模型" },
+      ...models.map((model) => ({ value: model.id, label: model.platform_name })),
+    ];
+  }
+  return [{ value: "", label: "选择目标" }];
+}
+
+function filterTargetOptions(targetType: string, users: User[], keys: VirtualKey[], models: Model[]) {
+  if (!targetType) {
+    return [{ value: "", label: "先选择目标类型" }];
+  }
+  if (targetType === "global") {
+    return [{ value: "", label: "全局无需选择目标" }];
+  }
+  return [
+    { value: "", label: "全部目标 ID" },
+    ...targetOptions(targetType, users, keys, models).filter((option) => option.value),
+  ];
 }

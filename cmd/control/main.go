@@ -146,6 +146,7 @@ func run() error {
 		admin.GET("/usage/daily", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Daily)
 		admin.GET("/usage/breakdown", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Breakdown)
 		admin.GET("/usage/events", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Events)
+		admin.GET("/usage/trend", auth.RequireRoles("super_admin", "admin", "user"), usageHandler.Trend)
 		admin.GET("/settings", auth.RequireRoles("super_admin", "admin"), settingsHandler.List)
 		admin.PUT("/settings/:key", auth.RequireRoles("super_admin"), settingsHandler.Update)
 		admin.POST("/exports", exportCreateLimiter.Require("export_create"), auth.RequireRoles("super_admin", "admin"), exportHandler.Create)

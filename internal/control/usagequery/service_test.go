@@ -18,6 +18,7 @@ import (
 type fakeUsageQueries struct {
 	summaryParams db.UsageSummaryParams
 	eventsParams  db.ListUsageEventsFilteredParams
+	trendParams   db.UsageTrendParams
 }
 
 func (f *fakeUsageQueries) UsageSummary(ctx context.Context, arg db.UsageSummaryParams) (db.UsageSummaryRow, error) {
@@ -47,6 +48,18 @@ func (f *fakeUsageQueries) UsageDaily(ctx context.Context, arg db.UsageDailyPara
 
 func (f *fakeUsageQueries) UsageBreakdown(ctx context.Context, arg db.UsageBreakdownParams) ([]db.UsageBreakdownRow, error) {
 	return nil, nil
+}
+
+func (f *fakeUsageQueries) UsageTrend(ctx context.Context, arg db.UsageTrendParams) ([]db.UsageTrendRow, error) {
+	f.trendParams = arg
+	return []db.UsageTrendRow{{
+		BucketAt:     pgtype.Timestamptz{Time: time.Date(2026, 5, 21, 15, 0, 0, 0, time.UTC), Valid: true},
+		GroupID:      "model-1",
+		GroupName:    "deepseek-chat",
+		InputTokens:  10,
+		OutputTokens: 20,
+		TotalTokens:  30,
+	}}, nil
 }
 
 func TestSummaryParsesPresetRanges(t *testing.T) {
@@ -115,4 +128,31 @@ func TestEventsResponseExcludesPromptAndFullKey(t *testing.T) {
 	assert.NotContains(t, string(body), "prompt")
 	assert.NotContains(t, string(body), "key_hash")
 	assert.NotContains(t, string(body), "sk-full")
+}
+
+func TestTrendUsesHourlyBucketForLast24Hours(t *testing.T) {
+	now := time.Date(2026, 5, 21, 15, 30, 0, 0, time.UTC)
+	q := &fakeUsageQueries{}
+	svc := New(q, func() time.Time { return now })
+
+	trend, err := svc.Trend(context.Background(), TrendFilters{Range: "24h", GroupBy: "model"})
+
+	require.NoError(t, err)
+	require.Len(t, trend.Points, 1)
+	assert.Equal(t, "hour", q.trendParams.Bucket)
+	assert.Equal(t, "model", q.trendParams.GroupBy)
+	assert.Equal(t, now.Add(-24*time.Hour), q.trendParams.StartAt.Time)
+	assert.Equal(t, now, q.trendParams.EndAt.Time)
+	assert.Equal(t, "2026-05-21T15:00:00Z", trend.Points[0].Bucket)
+	assert.Equal(t, int64(30), trend.Points[0].TotalTokens)
+}
+
+func TestTrendRejectsInvalidRangeAndGroup(t *testing.T) {
+	svc := New(&fakeUsageQueries{}, func() time.Time { return time.Date(2026, 5, 21, 0, 0, 0, 0, time.UTC) })
+
+	_, err := svc.Trend(context.Background(), TrendFilters{Range: "year", GroupBy: "model"})
+	require.ErrorIs(t, err, ErrInvalidFilters)
+
+	_, err = svc.Trend(context.Background(), TrendFilters{Range: "7d", GroupBy: "provider"})
+	require.ErrorIs(t, err, ErrInvalidFilters)
 }

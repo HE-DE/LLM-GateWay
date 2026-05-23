@@ -41,6 +41,7 @@ type Store interface {
 	UsageDaily(context.Context, db.UsageDailyParams) ([]db.UsageDailyRow, error)
 	UsageBreakdown(context.Context, db.UsageBreakdownParams) ([]db.UsageBreakdownRow, error)
 	ListUsageEventsFiltered(context.Context, db.ListUsageEventsFilteredParams) ([]db.ListUsageEventsFilteredRow, error)
+	UsageTrend(context.Context, db.UsageTrendParams) ([]db.UsageTrendRow, error)
 }
 
 type Service struct {
@@ -96,6 +97,32 @@ type Event struct {
 	IsStreaming          bool      `json:"is_streaming"`
 	StreamInterrupted    bool      `json:"stream_interrupted"`
 	CreatedAt            time.Time `json:"created_at"`
+}
+
+type TrendFilters struct {
+	Range   string
+	GroupBy string
+	UserID  *uuid.UUID
+	KeyID   *uuid.UUID
+	ModelID *uuid.UUID
+}
+
+type TrendResponse struct {
+	Range   string       `json:"range"`
+	Bucket  string       `json:"bucket"`
+	GroupBy string       `json:"group_by"`
+	StartAt time.Time    `json:"start_at"`
+	EndAt   time.Time    `json:"end_at"`
+	Points  []TrendPoint `json:"points"`
+}
+
+type TrendPoint struct {
+	Bucket       string `json:"bucket"`
+	GroupID      string `json:"group_id"`
+	GroupName    string `json:"group_name"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
+	TotalTokens  int64  `json:"total_tokens"`
 }
 
 func New(q Store, now func() time.Time) *Service {
@@ -215,6 +242,50 @@ func (s *Service) Events(ctx context.Context, filters Filters) ([]Event, error) 
 	return out, nil
 }
 
+func (s *Service) Trend(ctx context.Context, filters TrendFilters) (TrendResponse, error) {
+	if filters.GroupBy == "" {
+		filters.GroupBy = "model"
+	}
+	if !validTrendGroupBy(filters.GroupBy) {
+		return TrendResponse{}, fmt.Errorf("%w: invalid group_by", ErrInvalidFilters)
+	}
+	start, end, bucket, normalizedRange, err := s.trendRange(filters.Range)
+	if err != nil {
+		return TrendResponse{}, err
+	}
+	rows, err := s.q.UsageTrend(ctx, db.UsageTrendParams{
+		Bucket:  bucket,
+		GroupBy: filters.GroupBy,
+		StartAt: pgTime(start),
+		EndAt:   pgTime(end),
+		UserID:  pgUUID(filters.UserID),
+		KeyID:   pgUUID(filters.KeyID),
+		ModelID: pgUUID(filters.ModelID),
+	})
+	if err != nil {
+		return TrendResponse{}, err
+	}
+	points := make([]TrendPoint, 0, len(rows))
+	for _, row := range rows {
+		points = append(points, TrendPoint{
+			Bucket:       row.BucketAt.Time.UTC().Format(time.RFC3339),
+			GroupID:      fmt.Sprint(row.GroupID),
+			GroupName:    fmt.Sprint(row.GroupName),
+			InputTokens:  row.InputTokens,
+			OutputTokens: row.OutputTokens,
+			TotalTokens:  row.TotalTokens,
+		})
+	}
+	return TrendResponse{
+		Range:   normalizedRange,
+		Bucket:  bucket,
+		GroupBy: filters.GroupBy,
+		StartAt: start,
+		EndAt:   end,
+		Points:  points,
+	}, nil
+}
+
 func (s *Service) summaryParams(filters Filters) (db.UsageSummaryParams, error) {
 	start, end, err := s.rangeFor(filters)
 	if err != nil {
@@ -304,6 +375,24 @@ func (s *Service) rangeFor(filters Filters) (time.Time, time.Time, error) {
 	}
 }
 
+func (s *Service) trendRange(rawRange string) (time.Time, time.Time, string, string, error) {
+	if rawRange == "" {
+		rawRange = "7d"
+	}
+	now := s.now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	switch rawRange {
+	case "24h":
+		return now.Add(-24 * time.Hour), now, "hour", rawRange, nil
+	case "7d":
+		return today.AddDate(0, 0, -6), today.AddDate(0, 0, 1), "day", rawRange, nil
+	case "month":
+		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), today.AddDate(0, 0, 1), "day", rawRange, nil
+	default:
+		return time.Time{}, time.Time{}, "", "", fmt.Errorf("%w: invalid range", ErrInvalidFilters)
+	}
+}
+
 func totals(requests, successes, errors, input, output, totalTokens int64, upstream, internal pgtype.Numeric, estimated int64) Totals {
 	return Totals{
 		RequestCount:   requests,
@@ -353,6 +442,15 @@ func normalizedOffset(offset int32) int32 {
 func validGroupBy(value string) bool {
 	switch value {
 	case "user", "key", "provider", "model", "status":
+		return true
+	default:
+		return false
+	}
+}
+
+func validTrendGroupBy(value string) bool {
+	switch value {
+	case "user", "key", "model":
 		return true
 	default:
 		return false

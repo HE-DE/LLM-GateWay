@@ -115,6 +115,10 @@ export default function Models() {
     try {
       await createPrice({
         ...priceForm,
+        input_price_per_1k: perMillionToPer1k(priceForm.input_price_per_1k),
+        output_price_per_1k: perMillionToPer1k(priceForm.output_price_per_1k),
+        cache_hit_price_per_1k: perMillionToPer1k(priceForm.cache_hit_price_per_1k || ""),
+        cache_miss_price_per_1k: perMillionToPer1k(priceForm.cache_miss_price_per_1k || ""),
         effective_from: priceForm.effective_from ? new Date(priceForm.effective_from).toISOString() : "",
       });
       setPriceForm(priceDefaults);
@@ -151,8 +155,14 @@ export default function Models() {
             <option value="true">启用</option>
             <option value="false">禁用</option>
           </select>
-          <input className={inputClass} type="number" min="1" value={modelForm.max_context_tokens} onChange={(e) => setModelForm({ ...modelForm, max_context_tokens: Number(e.target.value) })} aria-label="Max context tokens" />
-          <input className={inputClass} type="number" min="1" value={modelForm.max_output_tokens} onChange={(e) => setModelForm({ ...modelForm, max_output_tokens: Number(e.target.value) })} aria-label="最大输出 tokens" />
+          <label className="space-y-1">
+            <input className={`${inputClass} w-full`} type="number" min="1" value={modelForm.max_context_tokens} onChange={(e) => setModelForm({ ...modelForm, max_context_tokens: Number(e.target.value) })} aria-label="最大上下文 tokens" title="单次请求可包含的最大输入上下文 Token 数，超过后网关会拒绝或上游失败。" />
+            <span className="block px-1 text-xs text-slate-500">最大上下文：请求输入与历史消息最多可占用的 Token 数。</span>
+          </label>
+          <label className="space-y-1">
+            <input className={`${inputClass} w-full`} type="number" min="1" value={modelForm.max_output_tokens} onChange={(e) => setModelForm({ ...modelForm, max_output_tokens: Number(e.target.value) })} aria-label="最大输出 tokens" title="单次请求允许生成的最大输出 Token 数，会参与 TPM 和预算预估。" />
+            <span className="block px-1 text-xs text-slate-500">最大输出：单次响应最多可生成的 Token 数。</span>
+          </label>
           <div className="flex gap-2 xl:col-span-2">
             <button type="submit" className={buttonClass}>{editingId ? "更新模型" : "创建模型"}</button>
             {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>取消</button>}
@@ -200,11 +210,11 @@ export default function Models() {
               <option key={model.id} value={model.id}>{model.platform_name}</option>
             ))}
           </select>
-          <input className={inputClass} placeholder="输入 / 1k" value={priceForm.input_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, input_price_per_1k: e.target.value })} required />
-          <input className={inputClass} placeholder="输出 / 1k" value={priceForm.output_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, output_price_per_1k: e.target.value })} required />
+          <input className={inputClass} placeholder="输入 / 1M" value={priceForm.input_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, input_price_per_1k: e.target.value })} required title="按每百万 Token 输入价格填写，提交时会换算为系统内部每千 Token 价格。" />
+          <input className={inputClass} placeholder="输出 / 1M" value={priceForm.output_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, output_price_per_1k: e.target.value })} required title="按每百万 Token 输出价格填写，提交时会换算为系统内部每千 Token 价格。" />
           <input className={inputClass} placeholder="币种" value={priceForm.currency || ""} onChange={(e) => setPriceForm({ ...priceForm, currency: e.target.value })} />
-          <input className={inputClass} placeholder="缓存命中 / 1k" value={priceForm.cache_hit_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_hit_price_per_1k: e.target.value })} />
-          <input className={inputClass} placeholder="缓存未命中 / 1k" value={priceForm.cache_miss_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_miss_price_per_1k: e.target.value })} />
+          <input className={inputClass} placeholder="缓存命中 / 1M" value={priceForm.cache_hit_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_hit_price_per_1k: e.target.value })} title="按每百万 Token 缓存命中价格填写。" />
+          <input className={inputClass} placeholder="缓存未命中 / 1M" value={priceForm.cache_miss_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_miss_price_per_1k: e.target.value })} title="按每百万 Token 缓存未命中价格填写。" />
           <input className={inputClass} type="datetime-local" value={priceForm.effective_from || ""} onChange={(e) => setPriceForm({ ...priceForm, effective_from: e.target.value })} aria-label="生效时间" />
           <input className={inputClass} type="number" min="1" value={priceForm.version || 1} onChange={(e) => setPriceForm({ ...priceForm, version: Number(e.target.value) })} aria-label="版本" />
           <label className="flex items-center gap-2 text-sm text-slate-700">
@@ -221,8 +231,8 @@ export default function Models() {
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3">模型</th>
-                <th className="px-4 py-3">输入</th>
-                <th className="px-4 py-3">输出</th>
+                <th className="px-4 py-3">输入 / 1M</th>
+                <th className="px-4 py-3">输出 / 1M</th>
                 <th className="px-4 py-3">币种</th>
                 <th className="px-4 py-3">版本</th>
                 <th className="px-4 py-3">生效时间</th>
@@ -232,8 +242,8 @@ export default function Models() {
               {prices.map((price) => (
                 <tr key={price.id} className="border-b last:border-0">
                   <td className="px-4 py-3 font-medium">{modelById.get(price.model_id) || price.model_id}</td>
-                  <td className="px-4 py-3">{price.input_price_per_1k ?? "-"}</td>
-                  <td className="px-4 py-3">{price.output_price_per_1k ?? "-"}</td>
+                  <td className="px-4 py-3">{per1kToPerMillion(price.input_price_per_1k)}</td>
+                  <td className="px-4 py-3">{per1kToPerMillion(price.output_price_per_1k)}</td>
                   <td className="px-4 py-3">{price.currency}</td>
                   <td className="px-4 py-3">{price.version}</td>
                   <td className="px-4 py-3">{new Date(price.effective_from).toLocaleString()} - {price.effective_until ? new Date(price.effective_until).toLocaleString() : "未结束"}</td>
@@ -245,4 +255,27 @@ export default function Models() {
       </section>
     </div>
   );
+}
+
+function perMillionToPer1k(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return trimmed;
+  }
+  return String(parsed / 1000);
+}
+
+function per1kToPerMillion(value: string | number | null | undefined) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return String(value);
+  }
+  return String(parsed * 1000);
 }

@@ -44,7 +44,7 @@ func newFakeSettingsDB() *fakeSettingsDB {
 				ConfigKey:   "admin.rate_limit_per_minute",
 				ConfigValue: []byte("120"),
 				Version:     1,
-				Description: "Default per-admin request limit",
+				Description: "每个管理员账号每分钟允许的通用 Admin API 请求数",
 				CreatedAt:   now,
 				UpdatedAt:   now,
 			},
@@ -52,7 +52,7 @@ func newFakeSettingsDB() *fakeSettingsDB {
 				ConfigKey:   "export.max_rows",
 				ConfigValue: []byte("100000"),
 				Version:     1,
-				Description: "Maximum rows per export task",
+				Description: "单个导出任务最多允许导出的行数",
 				CreatedAt:   now,
 				UpdatedAt:   now,
 			},
@@ -287,7 +287,7 @@ func TestSettingsListReturnsSeededSettings(t *testing.T) {
 	assert.Equal(t, "admin.rate_limit_per_minute", body[0]["config_key"])
 	assert.Equal(t, float64(120), body[0]["config_value"])
 	assert.Equal(t, float64(1), body[0]["version"])
-	assert.Equal(t, "Default per-admin request limit", body[0]["description"])
+	assert.Equal(t, "每个管理员账号每分钟允许的通用 Admin API 请求数", body[0]["description"])
 	assert.Equal(t, "export.max_rows", body[1]["config_key"])
 }
 

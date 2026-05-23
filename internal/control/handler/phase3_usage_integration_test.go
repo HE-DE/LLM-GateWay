@@ -133,6 +133,21 @@ func TestPhase3UsageQueries(t *testing.T) {
 	require.Len(t, filteredEventRows, 1)
 	assert.Equal(t, "error", filteredEventRows[0]["request_status"])
 	assert.Equal(t, "estimated", filteredEventRows[0]["usage_source"])
+
+	trend := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/trend?range=24h&group_by=user", token, nil)
+	require.Equal(t, http.StatusOK, trend.Code, trend.Body.String())
+	var trendBody map[string]any
+	require.NoError(t, json.Unmarshal(trend.Body.Bytes(), &trendBody))
+	assert.Equal(t, "24h", trendBody["range"])
+	assert.Equal(t, "hour", trendBody["bucket"])
+	assert.Equal(t, "user", trendBody["group_by"])
+	points, ok := trendBody["points"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, points)
+	assert.NotContains(t, strings.ToLower(trend.Body.String()), "prompt")
+
+	invalidTrendRange := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/trend?range=year&group_by=model", token, nil)
+	require.Equal(t, http.StatusBadRequest, invalidTrendRange.Code, invalidTrendRange.Body.String())
 }
 
 func TestOrdinaryUserCanReadOnlyOwnUsage(t *testing.T) {
@@ -174,6 +189,21 @@ func TestOrdinaryUserCanReadOnlyOwnUsage(t *testing.T) {
 
 	users := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
 	require.Equal(t, http.StatusForbidden, users.Code, users.Body.String())
+
+	trend := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/trend?range=7d&group_by=model"+bobFilter, token, nil)
+	require.Equal(t, http.StatusOK, trend.Code, trend.Body.String())
+	var trendBody map[string]any
+	require.NoError(t, json.Unmarshal(trend.Body.Bytes(), &trendBody))
+	points, ok := trendBody["points"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, points)
+	for _, rawPoint := range points {
+		point := rawPoint.(map[string]any)
+		assert.Equal(t, model.PlatformName, point["group_name"])
+	}
+
+	userTrend := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/trend?range=7d&group_by=user", token, nil)
+	require.Equal(t, http.StatusBadRequest, userTrend.Code, userTrend.Body.String())
 }
 
 func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.Provider, db.Model, db.VirtualKey) {

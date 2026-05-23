@@ -170,3 +170,31 @@ WHERE created_at >= $1 AND created_at < $2
   AND (NULLIF($8::text, '') IS NULL OR usage_source = $8)
 ORDER BY created_at DESC
 LIMIT $9 OFFSET $10;
+
+-- name: UsageTrend :many
+SELECT
+    date_trunc(sqlc.arg(bucket)::text, usage_events.created_at)::timestamptz AS bucket_at,
+    CASE
+        WHEN sqlc.arg(group_by)::text = 'user' THEN usage_events.user_id::text
+        WHEN sqlc.arg(group_by)::text = 'key' THEN usage_events.key_id::text
+        WHEN sqlc.arg(group_by)::text = 'model' THEN usage_events.model_id::text
+    END AS group_id,
+    CASE
+        WHEN sqlc.arg(group_by)::text = 'user' THEN users.username
+        WHEN sqlc.arg(group_by)::text = 'key' THEN virtual_keys.name
+        WHEN sqlc.arg(group_by)::text = 'model' THEN models.platform_name
+    END AS group_name,
+    coalesce(sum(usage_events.input_tokens), 0)::bigint AS input_tokens,
+    coalesce(sum(usage_events.output_tokens), 0)::bigint AS output_tokens,
+    coalesce(sum(usage_events.total_tokens), 0)::bigint AS total_tokens
+FROM usage_events
+JOIN users ON users.id = usage_events.user_id
+JOIN virtual_keys ON virtual_keys.id = usage_events.key_id
+JOIN models ON models.id = usage_events.model_id
+WHERE usage_events.created_at >= sqlc.arg(start_at)
+  AND usage_events.created_at < sqlc.arg(end_at)
+  AND (sqlc.narg(user_id)::uuid IS NULL OR usage_events.user_id = sqlc.narg(user_id))
+  AND (sqlc.narg(key_id)::uuid IS NULL OR usage_events.key_id = sqlc.narg(key_id))
+  AND (sqlc.narg(model_id)::uuid IS NULL OR usage_events.model_id = sqlc.narg(model_id))
+GROUP BY 1, 2, 3
+ORDER BY 1 ASC, total_tokens DESC, group_name ASC;

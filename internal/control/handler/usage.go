@@ -128,6 +128,28 @@ func (h *UsageHandler) Events(c *gin.Context) {
 	usageResponse(c, events, err)
 }
 
+func (h *UsageHandler) Trend(c *gin.Context) {
+	service, ok := h.queryService(c)
+	if !ok {
+		return
+	}
+	filters, ok := usageTrendFilters(c)
+	if !ok {
+		return
+	}
+	claims := auth.GetClaims(c)
+	if claims != nil && !usageAdmin(claims) {
+		if filters.GroupBy == "user" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_by"})
+			return
+		}
+		userID := claims.UserID
+		filters.UserID = &userID
+	}
+	trend, err := service.Trend(c.Request.Context(), filters)
+	usageResponse(c, trend, err)
+}
+
 func (h *UsageHandler) queryService(c *gin.Context) (*usagequery.Service, bool) {
 	if h.usage == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "usage_query_unavailable"})
@@ -211,6 +233,29 @@ func usageFilters(c *gin.Context) (usagequery.Filters, bool) {
 		return usagequery.Filters{}, false
 	}
 	filters.Offset = offset
+	return filters, true
+}
+
+func usageTrendFilters(c *gin.Context) (usagequery.TrendFilters, bool) {
+	var filters usagequery.TrendFilters
+	filters.Range = c.DefaultQuery("range", "7d")
+	filters.GroupBy = c.DefaultQuery("group_by", "model")
+
+	userID, ok := optionalUUID(c, "user_id")
+	if !ok {
+		return usagequery.TrendFilters{}, false
+	}
+	filters.UserID = userID
+	keyID, ok := optionalUUID(c, "key_id")
+	if !ok {
+		return usagequery.TrendFilters{}, false
+	}
+	filters.KeyID = keyID
+	modelID, ok := optionalUUID(c, "model_id")
+	if !ok {
+		return usagequery.TrendFilters{}, false
+	}
+	filters.ModelID = modelID
 	return filters, true
 }
 

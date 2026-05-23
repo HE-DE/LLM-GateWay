@@ -362,6 +362,24 @@ export type UsageEvent = {
   created_at: string;
 };
 
+export type UsageTrendPoint = {
+  bucket: string;
+  group_id: string;
+  group_name: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+};
+
+export type UsageTrend = {
+  range: "24h" | "7d" | "month";
+  bucket: "hour" | "day";
+  group_by: "model" | "user" | "key";
+  start_at: string;
+  end_at: string;
+  points: UsageTrendPoint[];
+};
+
 export function getUsageSummary(filters: UsageFilters = {}): Promise<UsageTotals> {
   return request<UsageTotals>(`/usage/summary${query(filters)}`);
 }
@@ -376,6 +394,10 @@ export function getUsageBreakdown(filters: UsageFilters = {}): Promise<UsageBrea
 
 export function getUsageEvents(filters: UsageFilters = {}): Promise<UsageEvent[]> {
   return request<UsageEvent[]>(`/usage/events${query(filters)}`);
+}
+
+export function getUsageTrend(filters: { range?: "24h" | "7d" | "month"; group_by?: "model" | "user" | "key"; key_id?: string; model_id?: string; user_id?: string } = {}): Promise<UsageTrend> {
+  return request<UsageTrend>(`/usage/trend${query(filters)}`);
 }
 
 export type ExportTask = {
