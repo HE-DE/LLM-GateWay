@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { storeSession } from "../auth";
+
 export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -17,42 +19,47 @@ export default function Login() {
         body: JSON.stringify({ username, password }),
       });
       if (!res.ok) {
-        setError("Invalid credentials");
+        setError("用户名或密码不正确");
         return;
       }
       const data = await res.json();
-      localStorage.setItem("token", data.token);
-      localStorage.setItem("username", data.username);
+      storeSession(data);
       navigate("/");
     } catch {
-      setError("Network error");
+      setError("网络异常，请稍后重试");
     }
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-50">
-      <div className="w-96 bg-white rounded-lg shadow-md p-6">
-        <h1 className="text-xl font-bold mb-4">LLM Gateway Admin</h1>
+    <div className="flex min-h-screen items-center justify-center bg-[#f3f7fb] px-4">
+      <div className="w-full max-w-md rounded-[28px] bg-white p-8 shadow-sm">
+        <div className="mb-8">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500 text-base font-bold text-white">
+            L
+          </div>
+          <h1 className="text-2xl font-bold text-slate-950">登录 LLM Gateway</h1>
+          <p className="mt-2 text-sm text-slate-500">管理员和普通用户使用同一入口，登录后按权限展示功能。</p>
+        </div>
         <form onSubmit={handleSubmit} className="space-y-4">
           <input
-            className="w-full border rounded-md px-3 py-2 text-sm"
-            placeholder="Username"
+            className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100"
+            placeholder="用户名"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
           />
           <input
             type="password"
-            className="w-full border rounded-md px-3 py-2 text-sm"
-            placeholder="Password"
+            className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100"
+            placeholder="密码"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          {error && <p className="text-red-500 text-sm">{error}</p>}
+          {error && <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           <button
             type="submit"
-            className="w-full bg-blue-600 text-white rounded-md py-2 text-sm font-medium hover:bg-blue-700"
+            className="w-full rounded-2xl bg-emerald-500 py-3 text-sm font-semibold text-white transition hover:bg-emerald-600"
           >
-            Login
+            登录
           </button>
         </form>
       </div>

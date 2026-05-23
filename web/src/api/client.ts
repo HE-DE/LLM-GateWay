@@ -1,3 +1,5 @@
+import { clearSession } from "../auth";
+
 const BASE_URL = "/api/admin";
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -11,8 +13,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
   if (res.status === 401) {
-    localStorage.removeItem("token");
-    localStorage.removeItem("username");
+    clearSession();
     window.location.href = "/login";
   }
   if (!res.ok) {
@@ -426,8 +427,7 @@ export async function downloadExport(id: string): Promise<Blob> {
   }
   const res = await fetch(`${BASE_URL}/exports/${id}/download`, { headers });
   if (res.status === 401) {
-    localStorage.removeItem("token");
-    localStorage.removeItem("username");
+    clearSession();
     window.location.href = "/login";
   }
   if (!res.ok) {

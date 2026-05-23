@@ -28,7 +28,7 @@ export default function Providers() {
     try {
       setProviders(await listProviders());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load providers");
+      setError(err instanceof Error ? err.message : "加载供应商失败");
     }
   }, []);
 
@@ -69,7 +69,7 @@ export default function Providers() {
       setForm(emptyForm);
       await loadProviders();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save provider");
+      setError(err instanceof Error ? err.message : "保存供应商失败");
     }
   };
 
@@ -82,7 +82,7 @@ export default function Providers() {
       const latestProviders = await listProviders();
       const latest = latestProviders.find((provider) => provider.id === statusTarget.id);
       if (!latest) {
-        throw new Error("Provider not found");
+        throw new Error("供应商不存在");
       }
       await updateProvider(latest.id, {
         name: latest.name,
@@ -95,7 +95,7 @@ export default function Providers() {
       setStatusTarget(null);
       await loadProviders();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update provider status");
+      setError(err instanceof Error ? err.message : "更新供应商状态失败");
       setStatusTarget(null);
     }
   };
@@ -103,33 +103,33 @@ export default function Providers() {
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Providers</h1>
-        <button type="button" className={secondaryButtonClass} onClick={startCreate}>New provider</button>
+        <h1 className="text-2xl font-bold">供应商</h1>
+        <button type="button" className={secondaryButtonClass} onClick={startCreate}>新建供应商</button>
       </header>
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={saveProvider}>
-          <input className={inputClass} placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <input className={inputClass} placeholder="Provider type" value={form.provider_type} onChange={(e) => setForm({ ...form, provider_type: e.target.value })} required />
+          <input className={inputClass} placeholder="名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          <input className={inputClass} placeholder="供应商类型" value={form.provider_type} onChange={(e) => setForm({ ...form, provider_type: e.target.value })} required />
           <input className={inputClass} placeholder="Base URL" value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} required />
           <input
             className={inputClass}
-            placeholder={editingId ? "API key replacement only" : "API key"}
+            placeholder={editingId ? "仅替换 API Key" : "API Key"}
             type="password"
             value={form.api_key_replacement || ""}
             onChange={(e) => setForm({ ...form, api_key_replacement: e.target.value })}
             required={!editingId}
           />
           <select className={inputClass} value={form.circuit_state} onChange={(e) => setForm({ ...form, circuit_state: e.target.value })}>
-            <option value="closed">closed</option>
-            <option value="open">open</option>
-            <option value="half_open">half_open</option>
+            <option value="closed">正常</option>
+            <option value="open">熔断</option>
+            <option value="half_open">半开</option>
           </select>
           <div className="flex gap-2 xl:col-span-2">
-            <button className={buttonClass} type="submit">{editingId ? "Update provider" : "Create provider"}</button>
-            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>Cancel</button>}
+            <button className={buttonClass} type="submit">{editingId ? "更新供应商" : "创建供应商"}</button>
+            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>取消</button>}
           </div>
         </form>
       </section>
@@ -139,12 +139,12 @@ export default function Providers() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Type</th>
+                <th className="px-4 py-3">名称</th>
+                <th className="px-4 py-3">类型</th>
                 <th className="px-4 py-3">Base URL</th>
-                <th className="px-4 py-3">Secret</th>
-                <th className="px-4 py-3">State</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">密钥</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -153,16 +153,16 @@ export default function Providers() {
                   <td className="px-4 py-3 font-medium">{provider.name}</td>
                   <td className="px-4 py-3">{provider.provider_type}</td>
                   <td className="px-4 py-3">{provider.base_url}</td>
-                  <td className="px-4 py-3">{provider.has_api_key ? "configured" : "missing"}</td>
+                  <td className="px-4 py-3">{provider.has_api_key ? "已配置" : "缺失"}</td>
                   <td className="px-4 py-3">
-                    <span className={provider.is_enabled ? "text-emerald-700" : "text-slate-500"}>{provider.is_enabled ? "enabled" : "disabled"}</span>
-                    <span className="ml-2 text-slate-500">{provider.circuit_state}</span>
+                    <span className={provider.is_enabled ? "text-emerald-700" : "text-slate-500"}>{provider.is_enabled ? "启用" : "禁用"}</span>
+                    <span className="ml-2 text-slate-500">{circuitStateLabel(provider.circuit_state)}</span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
-                      <button type="button" className={secondaryButtonClass} onClick={() => startEdit(provider)}>Edit</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => startEdit(provider)}>编辑</button>
                       <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50" onClick={() => setStatusTarget(provider)}>
-                        {provider.is_enabled ? "Disable" : "Enable"}
+                        {provider.is_enabled ? "禁用" : "启用"}
                       </button>
                     </div>
                   </td>
@@ -175,13 +175,18 @@ export default function Providers() {
 
       <ConfirmDialog
         open={statusTarget !== null}
-        title={statusTarget?.is_enabled ? "Disable provider" : "Enable provider"}
-        message={`${statusTarget?.is_enabled ? "Disable" : "Enable"} ${statusTarget?.name || "this provider"}?`}
-        confirmLabel={statusTarget?.is_enabled ? "Disable" : "Enable"}
+        title={statusTarget?.is_enabled ? "禁用供应商" : "启用供应商"}
+        message={`确认${statusTarget?.is_enabled ? "禁用" : "启用"} ${statusTarget?.name || "该供应商"}？`}
+        confirmLabel={statusTarget?.is_enabled ? "禁用" : "启用"}
         variant={statusTarget?.is_enabled ? "danger" : "default"}
         onConfirm={() => void confirmStatusToggle()}
         onCancel={() => setStatusTarget(null)}
       />
     </div>
   );
+}
+
+function circuitStateLabel(value: string) {
+  const labels: Record<string, string> = { closed: "正常", open: "熔断", half_open: "半开" };
+  return labels[value] || value;
 }

@@ -23,7 +23,7 @@ export default function Settings() {
     try {
       setSettings(await listSettings());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load settings");
+      setError(err instanceof Error ? err.message : "加载系统设置失败");
     }
   }, []);
 
@@ -50,13 +50,13 @@ export default function Settings() {
       return;
     }
     if (!editing.reason.trim()) {
-      setError("Reason is required.");
+      setError("请填写变更原因。");
       return;
     }
     try {
       JSON.parse(editing.valueText);
     } catch {
-      setError("Setting value must be valid JSON.");
+      setError("设置值必须是有效 JSON。");
       return;
     }
     setError("");
@@ -78,8 +78,8 @@ export default function Settings() {
       setConfirmOpen(false);
       await loadSettings();
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to update setting";
-      setError(message === "setting_version_conflict" ? "Setting was changed by another admin. Refresh and retry with the latest version." : message);
+      const message = err instanceof Error ? err.message : "更新设置失败";
+      setError(message === "setting_version_conflict" ? "设置已被其他管理员修改，请刷新后用最新版本重试。" : message);
       setConfirmOpen(false);
     }
   };
@@ -87,9 +87,9 @@ export default function Settings() {
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Settings</h1>
+        <h1 className="text-2xl font-bold">系统设置</h1>
         <button type="button" className={secondaryButtonClass} onClick={() => void loadSettings()}>
-          Refresh
+          刷新
         </button>
       </header>
 
@@ -100,12 +100,12 @@ export default function Settings() {
           <table className="w-full min-w-[950px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Key</th>
-                <th className="px-4 py-3">Value</th>
-                <th className="px-4 py-3">Version</th>
-                <th className="px-4 py-3">Updated</th>
-                <th className="px-4 py-3">Description</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">配置项</th>
+                <th className="px-4 py-3">配置值</th>
+                <th className="px-4 py-3">版本</th>
+                <th className="px-4 py-3">更新时间</th>
+                <th className="px-4 py-3">说明</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -118,7 +118,7 @@ export default function Settings() {
                   <td className="px-4 py-3 text-slate-600">{setting.description}</td>
                   <td className="px-4 py-3 text-right">
                     <button type="button" className={secondaryButtonClass} onClick={() => startEdit(setting)}>
-                      Edit
+                      编辑
                     </button>
                   </td>
                 </tr>
@@ -134,10 +134,10 @@ export default function Settings() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold">{editing.setting.config_key}</h2>
-                <div className="text-sm text-slate-500">Expected version {editing.setting.version}</div>
+                <div className="text-sm text-slate-500">期望版本 {editing.setting.version}</div>
               </div>
               <button type="button" className={secondaryButtonClass} onClick={() => setEditing(null)}>
-                Cancel
+                取消
               </button>
             </div>
             <textarea
@@ -148,13 +148,13 @@ export default function Settings() {
             />
             <input
               className={`${inputClass} w-full`}
-              placeholder="Reason"
+              placeholder="变更原因"
               value={editing.reason}
               onChange={(event) => setEditing({ ...editing, reason: event.target.value })}
               required
             />
             <button type="submit" className="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">
-              Update setting
+              更新设置
             </button>
           </form>
         </section>
@@ -162,9 +162,9 @@ export default function Settings() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Update setting"
-        message={`Update ${editing?.setting.config_key || "this setting"} using expected version ${editing?.setting.version || ""}?`}
-        confirmLabel="Update"
+        title="更新设置"
+        message={`确认用期望版本 ${editing?.setting.version || ""} 更新 ${editing?.setting.config_key || "该设置"}？`}
+        confirmLabel="更新"
         onConfirm={() => void confirmSave()}
         onCancel={() => setConfirmOpen(false)}
       />
@@ -178,7 +178,7 @@ function formatDate(value: string) {
 
 function displayValue(setting: SystemSetting) {
   if (sensitiveSettingKey(setting.config_key)) {
-    return "configured";
+    return "已配置";
   }
   return JSON.stringify(setting.config_value);
 }

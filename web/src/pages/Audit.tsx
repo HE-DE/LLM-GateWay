@@ -31,7 +31,7 @@ export default function Audit() {
         }),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load audit logs");
+      setError(err instanceof Error ? err.message : "加载审计日志失败");
     }
   }, [action, actorId, endAt, page, startAt, targetType]);
 
@@ -45,9 +45,9 @@ export default function Audit() {
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Audit</h1>
+        <h1 className="text-2xl font-bold">审计日志</h1>
         <button type="button" className={secondaryButtonClass} onClick={() => void loadAudit()}>
-          Refresh
+          刷新
         </button>
       </header>
 
@@ -55,9 +55,9 @@ export default function Audit() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <input className={inputClass} placeholder="Actor ID" value={actorId} onChange={(event) => { setActorId(event.target.value); setPage(0); }} />
-          <input className={inputClass} placeholder="Action" value={action} onChange={(event) => { setAction(event.target.value); setPage(0); }} />
-          <input className={inputClass} placeholder="Target type" value={targetType} onChange={(event) => { setTargetType(event.target.value); setPage(0); }} />
+          <input className={inputClass} placeholder="操作者 ID" value={actorId} onChange={(event) => { setActorId(event.target.value); setPage(0); }} />
+          <input className={inputClass} placeholder="动作" value={action} onChange={(event) => { setAction(event.target.value); setPage(0); }} />
+          <input className={inputClass} placeholder="目标类型" value={targetType} onChange={(event) => { setTargetType(event.target.value); setPage(0); }} />
           <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => { setStartAt(event.target.value); setPage(0); }} />
           <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => { setEndAt(event.target.value); setPage(0); }} />
         </div>
@@ -68,11 +68,11 @@ export default function Audit() {
           <table className="w-full min-w-[1100px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Created</th>
-                <th className="px-4 py-3">Actor</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Target ID</th>
+                <th className="px-4 py-3">创建时间</th>
+                <th className="px-4 py-3">操作者</th>
+                <th className="px-4 py-3">动作</th>
+                <th className="px-4 py-3">目标</th>
+                <th className="px-4 py-3">目标 ID</th>
                 <th className="px-4 py-3">IP</th>
               </tr>
             </thead>
@@ -92,14 +92,14 @@ export default function Audit() {
         </div>
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
           <span className="text-slate-600">
-            Page {page + 1}
+            第 {page + 1} 页
           </span>
           <div className="flex gap-2">
             <button type="button" className={secondaryButtonClass} disabled={page === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}>
-              Previous
+              上一页
             </button>
             <button type="button" className={secondaryButtonClass} disabled={logs.length < pageSize} onClick={() => setPage((value) => value + 1)}>
-              Next
+              下一页
             </button>
           </div>
         </div>

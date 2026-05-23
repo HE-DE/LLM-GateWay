@@ -65,7 +65,7 @@ export default function Keys() {
       setKeys(loadedKeys);
       setModels(loadedModels);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load keys");
+      setError(err instanceof Error ? err.message : "加载 Key 失败");
     }
   }, []);
 
@@ -86,7 +86,7 @@ export default function Keys() {
       setForm({ user_id: "", name: "" });
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create key");
+      setError(err instanceof Error ? err.message : "创建 Key 失败");
     }
   };
 
@@ -100,16 +100,16 @@ export default function Keys() {
       setPendingAction(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed");
+      setError(err instanceof Error ? err.message : "操作失败");
       setPendingAction(null);
     }
   };
 
   const confirmStatus = (key: VirtualKey, status: "disabled" | "revoked") => {
     setPendingAction({
-      title: status === "disabled" ? "Disable key" : "Revoke key",
-      message: `${status === "disabled" ? "Disable" : "Revoke"} ${key.name}? Existing clients using this key may stop working.`,
-      label: status === "disabled" ? "Disable" : "Revoke",
+      title: status === "disabled" ? "禁用 Key" : "吊销 Key",
+      message: `确认${status === "disabled" ? "禁用" : "吊销"} ${key.name}？现有客户端可能停止工作。`,
+      label: status === "disabled" ? "禁用" : "吊销",
       variant: "danger",
       run: () => (status === "disabled" ? disableKey(key.id) : revokeKey(key.id)).then(() => undefined),
     });
@@ -117,9 +117,9 @@ export default function Keys() {
 
   const confirmRotate = (key: VirtualKey) => {
     setPendingAction({
-      title: "Rotate key",
-      message: `Rotate ${key.name}? The current key will be revoked and the replacement is shown once.`,
-      label: "Rotate",
+      title: "轮换 Key",
+      message: `确认轮换 ${key.name}？当前 Key 会被吊销，新 Key 只显示一次。`,
+      label: "轮换",
       variant: "danger",
       run: async () => {
         const rotated = await rotateKey(key.id);
@@ -134,9 +134,9 @@ export default function Keys() {
       return;
     }
     setPendingAction({
-      title: "Replace permissions",
-      message: "Replace this key's current permission limits with the values shown in the form?",
-      label: "Replace",
+      title: "替换权限",
+      message: "确认用表单中的值替换该 Key 当前权限限制？",
+      label: "替换",
       variant: "danger",
       run: async () => {
         await updateKeyPermissions(permissionKeyId, permissions);
@@ -151,11 +151,11 @@ export default function Keys() {
       return;
     }
     setPendingAction({
-      title: "Replace model whitelist",
+      title: "替换模型白名单",
       message: selectedModels.length
-        ? "Replace this key's current explicit model whitelist with the selected models?"
-        : "Replace this key's current explicit model whitelist with an empty list? Empty means all enabled models are allowed.",
-      label: "Replace",
+        ? "确认用已选择模型替换该 Key 当前显式白名单？"
+        : "确认把该 Key 的显式白名单替换为空？空白名单表示允许所有已启用模型。",
+      label: "替换",
       variant: "danger",
       run: async () => {
         await updateKeyModels(modelKeyId, selectedModels);
@@ -188,13 +188,13 @@ export default function Keys() {
   return (
     <div className="space-y-5">
       <header>
-        <h1 className="text-2xl font-bold">Virtual Keys</h1>
+        <h1 className="text-2xl font-bold">Key 管理</h1>
       </header>
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
       {oneTimeKey && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <div className="font-medium">One-time key value</div>
+          <div className="font-medium">一次性 Key 明文</div>
           <div className="mt-1 break-all font-mono">{oneTimeKey}</div>
         </div>
       )}
@@ -202,13 +202,13 @@ export default function Keys() {
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-[1fr_1fr_auto]" onSubmit={handleCreate}>
           <select className={inputClass} value={form.user_id} onChange={(e) => setForm({ ...form, user_id: e.target.value })} required>
-            <option value="">Select user</option>
+            <option value="">选择用户</option>
             {users.map((user) => (
               <option key={user.id} value={user.id}>{user.username}</option>
             ))}
           </select>
-          <input className={inputClass} placeholder="Key name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <button className={buttonClass} type="submit">Create key</button>
+          <input className={inputClass} placeholder="Key 名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          <button className={buttonClass} type="submit">创建 Key</button>
         </form>
       </section>
 
@@ -217,12 +217,12 @@ export default function Keys() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Owner</th>
-                <th className="px-4 py-3">Masked key</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Created</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">名称</th>
+                <th className="px-4 py-3">所属用户</th>
+                <th className="px-4 py-3">脱敏 Key</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3">创建时间</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -231,15 +231,15 @@ export default function Keys() {
                   <td className="px-4 py-3 font-medium">{key.name}</td>
                   <td className="px-4 py-3">{userById.get(key.user_id) || key.user_id}</td>
                   <td className="px-4 py-3 font-mono">{key.masked_key}</td>
-                  <td className="px-4 py-3">{key.status}</td>
+                  <td className="px-4 py-3">{keyStatusLabel(key.status)}</td>
                   <td className="px-4 py-3">{new Date(key.created_at).toLocaleString()}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap justify-end gap-2">
-                      <button type="button" className={secondaryButtonClass} onClick={() => openPermissionReplacement(key.id)}>Replace permissions</button>
-                      <button type="button" className={secondaryButtonClass} onClick={() => openModelReplacement(key.id)}>Replace models</button>
-                      <button type="button" className={secondaryButtonClass} onClick={() => confirmRotate(key)} disabled={key.status !== "active"}>Rotate</button>
-                      <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "disabled")}>Disable</button>
-                      <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "revoked")}>Revoke</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => openPermissionReplacement(key.id)}>替换权限</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => openModelReplacement(key.id)}>替换模型</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => confirmRotate(key)} disabled={key.status !== "active"}>轮换</button>
+                      <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "disabled")}>禁用</button>
+                      <button type="button" className={dangerButtonClass} onClick={() => confirmStatus(key, "revoked")}>吊销</button>
                     </div>
                   </td>
                 </tr>
@@ -251,8 +251,8 @@ export default function Keys() {
 
       {permissionKeyId && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="mb-1 text-base font-semibold">Replace permissions</h2>
-          <p className="mb-3 text-xs text-slate-500">Current key permissions are prefilled.</p>
+          <h2 className="mb-1 text-base font-semibold">替换权限</h2>
+          <p className="mb-3 text-xs text-slate-500">已预填当前 Key 权限。</p>
           <form className="grid gap-3 md:grid-cols-3 xl:grid-cols-6" onSubmit={requestPermissionReplacement}>
             <input className={inputClass} type="number" min="1" value={permissions.rpm_limit} onChange={(e) => setPermissions({ ...permissions, rpm_limit: Number(e.target.value) })} aria-label="RPM limit" />
             <input className={inputClass} type="number" min="1" value={permissions.tpm_limit} onChange={(e) => setPermissions({ ...permissions, tpm_limit: Number(e.target.value) })} aria-label="TPM limit" />
@@ -260,11 +260,11 @@ export default function Keys() {
             <input className={inputClass} type="number" min="1" value={permissions.max_output_tokens} onChange={(e) => setPermissions({ ...permissions, max_output_tokens: Number(e.target.value) })} aria-label="Max output tokens" />
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={permissions.allow_streaming} onChange={(e) => setPermissions({ ...permissions, allow_streaming: e.target.checked })} />
-              Streaming
+              允许流式
             </label>
             <div className="flex gap-2">
-              <button type="submit" className={buttonClass}>Replace</button>
-              <button type="button" className={secondaryButtonClass} onClick={closePermissionReplacement}>Cancel</button>
+              <button type="submit" className={buttonClass}>替换</button>
+              <button type="button" className={secondaryButtonClass} onClick={closePermissionReplacement}>取消</button>
             </div>
           </form>
         </section>
@@ -272,11 +272,11 @@ export default function Keys() {
 
       {modelKeyId && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="mb-1 text-base font-semibold">Replace model whitelist</h2>
+          <h2 className="mb-1 text-base font-semibold">替换模型白名单</h2>
           <p className="mb-3 text-xs text-slate-500">
             {selectedModels.length === 0
-              ? "No explicit models selected. This key allows all enabled models."
-              : "Current explicit model whitelist is preselected."}
+              ? "未选择显式模型。该 Key 允许所有已启用模型。"
+              : "已预选当前显式模型白名单。"}
           </p>
           <form className="space-y-3" onSubmit={requestModelReplacement}>
             <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
@@ -287,10 +287,10 @@ export default function Keys() {
                 </label>
               ))}
             </div>
-            <p className="text-xs text-slate-500">Leaving all models unselected replaces the whitelist with an empty list, which allows all enabled models.</p>
+            <p className="text-xs text-slate-500">不选择任何模型会把白名单替换为空；空白名单表示允许所有已启用模型。</p>
             <div className="flex gap-2">
-              <button type="submit" className={buttonClass}>Replace whitelist</button>
-              <button type="button" className={secondaryButtonClass} onClick={() => setModelKeyId("")}>Cancel</button>
+              <button type="submit" className={buttonClass}>替换白名单</button>
+              <button type="button" className={secondaryButtonClass} onClick={() => setModelKeyId("")}>取消</button>
             </div>
           </form>
         </section>
@@ -300,11 +300,16 @@ export default function Keys() {
         open={pendingAction !== null}
         title={pendingAction?.title || ""}
         message={pendingAction?.message || ""}
-        confirmLabel={pendingAction?.label || "Confirm"}
+        confirmLabel={pendingAction?.label || "确认"}
         variant={pendingAction?.variant || "default"}
         onConfirm={() => void runConfirmed()}
         onCancel={() => setPendingAction(null)}
       />
     </div>
   );
+}
+
+function keyStatusLabel(value: string) {
+  const labels: Record<string, string> = { active: "启用", disabled: "禁用", revoked: "已吊销" };
+  return labels[value] || value;
 }

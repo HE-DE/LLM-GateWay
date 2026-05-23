@@ -83,7 +83,7 @@ func TestPhase3UsageQueries(t *testing.T) {
 	var breakdownRows []map[string]any
 	require.NoError(t, json.Unmarshal(breakdown.Body.Bytes(), &breakdownRows))
 	require.Len(t, breakdownRows, 1)
-	assert.Equal(t, "usage-query-model", breakdownRows[0]["group_name"])
+	assert.Equal(t, model.PlatformName, breakdownRows[0]["group_name"])
 	assert.Equal(t, repo.ToUUID(model.ID).String(), breakdownRows[0]["group_id"])
 	assert.Equal(t, float64(2), breakdownRows[0]["request_count"])
 
@@ -92,7 +92,7 @@ func TestPhase3UsageQueries(t *testing.T) {
 	var filteredBreakdownRows []map[string]any
 	require.NoError(t, json.Unmarshal(filteredBreakdown.Body.Bytes(), &filteredBreakdownRows))
 	require.Len(t, filteredBreakdownRows, 1)
-	assert.Equal(t, "usage-query-provider", filteredBreakdownRows[0]["group_name"])
+	assert.Equal(t, provider.Name, filteredBreakdownRows[0]["group_name"])
 	assert.Equal(t, float64(2), filteredBreakdownRows[0]["request_count"])
 
 	filteredBreakdownByStatus := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/breakdown?"+customRange+"&group_by=status&status=error&usage_source=estimated", token, nil)
@@ -135,10 +135,52 @@ func TestPhase3UsageQueries(t *testing.T) {
 	assert.Equal(t, "estimated", filteredEventRows[0]["usage_source"])
 }
 
+func TestOrdinaryUserCanReadOnlyOwnUsage(t *testing.T) {
+	router, q, rawDB, _ := setupPhase3ManagementRouter(t)
+	alice := testutil.SeedUser(t, q.Queries, "usage-alice", "password123", "user")
+	bob := testutil.SeedUser(t, q.Queries, "usage-bob", "password123", "user")
+	token := loginSettingsIntegration(t, router, "usage-alice", "password123")
+	provider, model, aliceKey := seedUsageQueryData(t, q, alice.ID)
+	_, _, bobKey := seedUsageQueryData(t, q, bob.ID)
+	seedUsageQueryEvents(t, q, rawDB, alice.ID, aliceKey.ID, provider.ID, model.ID)
+	seedUsageQueryEvents(t, q, rawDB, bob.ID, bobKey.ID, provider.ID, model.ID)
+	now := time.Now().UTC()
+	startAt := now.AddDate(0, 0, -1).Format(time.RFC3339)
+	endAt := now.AddDate(0, 0, 1).Format(time.RFC3339)
+	customRange := "preset=custom&start_at=" + url.QueryEscape(startAt) + "&end_at=" + url.QueryEscape(endAt)
+	bobFilter := "&user_id=" + repo.ToUUID(bob.ID).String()
+
+	summary := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/summary?"+customRange+bobFilter, token, nil)
+	require.Equal(t, http.StatusOK, summary.Code, summary.Body.String())
+	var summaryBody map[string]any
+	require.NoError(t, json.Unmarshal(summary.Body.Bytes(), &summaryBody))
+	assert.Equal(t, float64(2), summaryBody["request_count"])
+	assert.Equal(t, float64(60), summaryBody["total_tokens"])
+
+	events := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/events?"+customRange+bobFilter+"&limit=10", token, nil)
+	require.Equal(t, http.StatusOK, events.Code, events.Body.String())
+	var eventRows []map[string]any
+	require.NoError(t, json.Unmarshal(events.Body.Bytes(), &eventRows))
+	require.Len(t, eventRows, 2)
+	for _, row := range eventRows {
+		assert.Equal(t, repo.ToUUID(alice.ID).String(), row["user_id"])
+	}
+
+	today := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/usage/today", token, nil)
+	require.Equal(t, http.StatusOK, today.Code, today.Body.String())
+	var todayBody map[string]any
+	require.NoError(t, json.Unmarshal(today.Body.Bytes(), &todayBody))
+	assert.Equal(t, float64(2), todayBody["request_count"])
+
+	users := performSettingsIntegrationJSON(router, http.MethodGet, "/api/admin/users", token, nil)
+	require.Equal(t, http.StatusForbidden, users.Code, users.Body.String())
+}
+
 func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.Provider, db.Model, db.VirtualKey) {
 	t.Helper()
+	suffix := uuid.NewString()[:8]
 	provider, err := q.CreateProvider(context.Background(), db.CreateProviderParams{
-		Name:            "usage-query-provider",
+		Name:            "usage-query-provider-" + suffix,
 		ProviderType:    "deepseek",
 		BaseUrl:         "https://deepseek.example",
 		ApiKeyEncrypted: "placeholder",
@@ -148,7 +190,7 @@ func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.P
 	require.NoError(t, err)
 	model, err := q.CreateModel(context.Background(), db.CreateModelParams{
 		ProviderID:       provider.ID,
-		PlatformName:     "usage-query-model",
+		PlatformName:     "usage-query-model-" + suffix,
 		UpstreamName:     "deepseek-chat",
 		IsEnabled:        true,
 		MaxContextTokens: 4096,
@@ -159,7 +201,7 @@ func seedUsageQueryData(t *testing.T, q *repo.Queries, userID pgtype.UUID) (db.P
 		UserID:    userID,
 		KeyHash:   strings.ReplaceAll(uuid.NewString(), "-", "") + strings.ReplaceAll(uuid.NewString(), "-", ""),
 		KeyPrefix: "sk-full...abcd",
-		Name:      "usage-query-key",
+		Name:      "usage-query-key-" + suffix,
 		Status:    "active",
 	})
 	require.NoError(t, err)

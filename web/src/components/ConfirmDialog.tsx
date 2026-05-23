@@ -16,7 +16,7 @@ export default function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel = "取消",
   variant = "default",
   onConfirm,
   onCancel,

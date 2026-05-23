@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/company/llm-gateway/internal/control/auth"
 	"github.com/company/llm-gateway/internal/control/usagequery"
 	"github.com/company/llm-gateway/internal/repo"
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,20 @@ func NewUsageQueryHandler(redis statsReader, q *repo.Queries) *UsageHandler {
 }
 
 func (h *UsageHandler) Today(c *gin.Context) {
+	claims := auth.GetClaims(c)
+	if claims != nil && !usageAdmin(claims) {
+		service, ok := h.queryService(c)
+		if !ok {
+			return
+		}
+		userID := claims.UserID
+		summary, err := service.Summary(c.Request.Context(), usagequery.Filters{
+			Preset: "today",
+			UserID: &userID,
+		})
+		usageResponse(c, summary, err)
+		return
+	}
 	stats, err := h.redis.HGetAll(c.Request.Context(), "stats:today:global").Result()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
@@ -66,6 +81,7 @@ func (h *UsageHandler) Summary(c *gin.Context) {
 	if !ok {
 		return
 	}
+	scopeUsageFilters(c, &filters)
 	summary, err := service.Summary(c.Request.Context(), filters)
 	usageResponse(c, summary, err)
 }
@@ -79,6 +95,7 @@ func (h *UsageHandler) Daily(c *gin.Context) {
 	if !ok {
 		return
 	}
+	scopeUsageFilters(c, &filters)
 	daily, err := service.Daily(c.Request.Context(), filters)
 	usageResponse(c, daily, err)
 }
@@ -92,6 +109,7 @@ func (h *UsageHandler) Breakdown(c *gin.Context) {
 	if !ok {
 		return
 	}
+	scopeUsageFilters(c, &filters)
 	breakdown, err := service.Breakdown(c.Request.Context(), filters)
 	usageResponse(c, breakdown, err)
 }
@@ -105,6 +123,7 @@ func (h *UsageHandler) Events(c *gin.Context) {
 	if !ok {
 		return
 	}
+	scopeUsageFilters(c, &filters)
 	events, err := service.Events(c.Request.Context(), filters)
 	usageResponse(c, events, err)
 }
@@ -193,6 +212,24 @@ func usageFilters(c *gin.Context) (usagequery.Filters, bool) {
 	}
 	filters.Offset = offset
 	return filters, true
+}
+
+func scopeUsageFilters(c *gin.Context, filters *usagequery.Filters) {
+	claims := auth.GetClaims(c)
+	if claims == nil || usageAdmin(claims) {
+		return
+	}
+	userID := claims.UserID
+	filters.UserID = &userID
+}
+
+func usageAdmin(claims *auth.Claims) bool {
+	for _, role := range claims.Roles {
+		if role == "super_admin" || role == "admin" {
+			return true
+		}
+	}
+	return false
 }
 
 func optionalUUID(c *gin.Context, name string) (*uuid.UUID, bool) {

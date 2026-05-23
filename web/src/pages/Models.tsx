@@ -64,7 +64,7 @@ export default function Models() {
       setModels(loadedModels);
       setPrices(loadedPrices);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load models");
+      setError(err instanceof Error ? err.message : "加载模型失败");
     }
   }, [enabledFilter]);
 
@@ -105,7 +105,7 @@ export default function Models() {
       setModelForm(modelDefaults);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save model");
+      setError(err instanceof Error ? err.message : "保存模型失败");
     }
   };
 
@@ -120,18 +120,18 @@ export default function Models() {
       setPriceForm(priceDefaults);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create price");
+      setError(err instanceof Error ? err.message : "创建价格失败");
     }
   };
 
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Models</h1>
+        <h1 className="text-2xl font-bold">模型与价格</h1>
         <select className={inputClass} value={enabledFilter} onChange={(e) => setEnabledFilter(e.target.value as "true" | "false" | "all")}>
-          <option value="all">all models</option>
-          <option value="true">enabled</option>
-          <option value="false">disabled</option>
+          <option value="all">全部模型</option>
+          <option value="true">启用</option>
+          <option value="false">禁用</option>
         </select>
       </header>
 
@@ -140,22 +140,22 @@ export default function Models() {
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={saveModel}>
           <select className={inputClass} value={modelForm.provider_id} onChange={(e) => setModelForm({ ...modelForm, provider_id: e.target.value })} required>
-            <option value="">Select provider</option>
+            <option value="">选择供应商</option>
             {providers.map((provider) => (
               <option key={provider.id} value={provider.id}>{provider.name}</option>
             ))}
           </select>
-          <input className={inputClass} placeholder="Platform name" value={modelForm.platform_name} onChange={(e) => setModelForm({ ...modelForm, platform_name: e.target.value })} required disabled={Boolean(editingId)} />
-          <input className={inputClass} placeholder="Upstream name" value={modelForm.upstream_name} onChange={(e) => setModelForm({ ...modelForm, upstream_name: e.target.value })} required />
+          <input className={inputClass} placeholder="平台模型名" value={modelForm.platform_name} onChange={(e) => setModelForm({ ...modelForm, platform_name: e.target.value })} required disabled={Boolean(editingId)} />
+          <input className={inputClass} placeholder="上游模型名" value={modelForm.upstream_name} onChange={(e) => setModelForm({ ...modelForm, upstream_name: e.target.value })} required />
           <select className={inputClass} value={String(modelForm.is_enabled)} onChange={(e) => setModelForm({ ...modelForm, is_enabled: e.target.value === "true" })}>
-            <option value="true">enabled</option>
-            <option value="false">disabled</option>
+            <option value="true">启用</option>
+            <option value="false">禁用</option>
           </select>
           <input className={inputClass} type="number" min="1" value={modelForm.max_context_tokens} onChange={(e) => setModelForm({ ...modelForm, max_context_tokens: Number(e.target.value) })} aria-label="Max context tokens" />
-          <input className={inputClass} type="number" min="1" value={modelForm.max_output_tokens} onChange={(e) => setModelForm({ ...modelForm, max_output_tokens: Number(e.target.value) })} aria-label="Max output tokens" />
+          <input className={inputClass} type="number" min="1" value={modelForm.max_output_tokens} onChange={(e) => setModelForm({ ...modelForm, max_output_tokens: Number(e.target.value) })} aria-label="最大输出 tokens" />
           <div className="flex gap-2 xl:col-span-2">
-            <button type="submit" className={buttonClass}>{editingId ? "Update model" : "Create model"}</button>
-            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>Cancel</button>}
+            <button type="submit" className={buttonClass}>{editingId ? "更新模型" : "创建模型"}</button>
+            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>取消</button>}
           </div>
         </form>
       </section>
@@ -165,12 +165,12 @@ export default function Models() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Platform</th>
-                <th className="px-4 py-3">Upstream</th>
-                <th className="px-4 py-3">Provider</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Limits</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">平台模型</th>
+                <th className="px-4 py-3">上游模型</th>
+                <th className="px-4 py-3">供应商</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3">限制</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -179,10 +179,10 @@ export default function Models() {
                   <td className="px-4 py-3 font-medium">{model.platform_name}</td>
                   <td className="px-4 py-3">{model.upstream_name}</td>
                   <td className="px-4 py-3">{providerById.get(model.provider_id) || model.provider_id}</td>
-                  <td className="px-4 py-3">{model.is_enabled ? "enabled" : "disabled"}</td>
-                  <td className="px-4 py-3">{model.max_context_tokens} ctx / {model.max_output_tokens} out</td>
+                  <td className="px-4 py-3">{model.is_enabled ? "启用" : "禁用"}</td>
+                  <td className="px-4 py-3">{model.max_context_tokens} 上下文 / {model.max_output_tokens} 输出</td>
                   <td className="px-4 py-3 text-right">
-                    <button type="button" className={secondaryButtonClass} onClick={() => startEdit(model)}>Edit</button>
+                    <button type="button" className={secondaryButtonClass} onClick={() => startEdit(model)}>编辑</button>
                   </td>
                 </tr>
               ))}
@@ -192,26 +192,26 @@ export default function Models() {
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-base font-semibold">Create price version</h2>
+        <h2 className="mb-3 text-base font-semibold">创建价格版本</h2>
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={savePrice}>
           <select className={inputClass} value={priceForm.model_id} onChange={(e) => setPriceForm({ ...priceForm, model_id: e.target.value })} required>
-            <option value="">Select model</option>
+            <option value="">选择模型</option>
             {models.map((model) => (
               <option key={model.id} value={model.id}>{model.platform_name}</option>
             ))}
           </select>
-          <input className={inputClass} placeholder="Input / 1k" value={priceForm.input_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, input_price_per_1k: e.target.value })} required />
-          <input className={inputClass} placeholder="Output / 1k" value={priceForm.output_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, output_price_per_1k: e.target.value })} required />
-          <input className={inputClass} placeholder="Currency" value={priceForm.currency || ""} onChange={(e) => setPriceForm({ ...priceForm, currency: e.target.value })} />
-          <input className={inputClass} placeholder="Cache hit / 1k" value={priceForm.cache_hit_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_hit_price_per_1k: e.target.value })} />
-          <input className={inputClass} placeholder="Cache miss / 1k" value={priceForm.cache_miss_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_miss_price_per_1k: e.target.value })} />
-          <input className={inputClass} type="datetime-local" value={priceForm.effective_from || ""} onChange={(e) => setPriceForm({ ...priceForm, effective_from: e.target.value })} aria-label="Effective from" />
-          <input className={inputClass} type="number" min="1" value={priceForm.version || 1} onChange={(e) => setPriceForm({ ...priceForm, version: Number(e.target.value) })} aria-label="Version" />
+          <input className={inputClass} placeholder="输入 / 1k" value={priceForm.input_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, input_price_per_1k: e.target.value })} required />
+          <input className={inputClass} placeholder="输出 / 1k" value={priceForm.output_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, output_price_per_1k: e.target.value })} required />
+          <input className={inputClass} placeholder="币种" value={priceForm.currency || ""} onChange={(e) => setPriceForm({ ...priceForm, currency: e.target.value })} />
+          <input className={inputClass} placeholder="缓存命中 / 1k" value={priceForm.cache_hit_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_hit_price_per_1k: e.target.value })} />
+          <input className={inputClass} placeholder="缓存未命中 / 1k" value={priceForm.cache_miss_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_miss_price_per_1k: e.target.value })} />
+          <input className={inputClass} type="datetime-local" value={priceForm.effective_from || ""} onChange={(e) => setPriceForm({ ...priceForm, effective_from: e.target.value })} aria-label="生效时间" />
+          <input className={inputClass} type="number" min="1" value={priceForm.version || 1} onChange={(e) => setPriceForm({ ...priceForm, version: Number(e.target.value) })} aria-label="版本" />
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={Boolean(priceForm.close_previous)} onChange={(e) => setPriceForm({ ...priceForm, close_previous: e.target.checked })} />
-            Close previous
+            关闭上一版本
           </label>
-          <button type="submit" className={buttonClass}>Create price</button>
+          <button type="submit" className={buttonClass}>创建价格</button>
         </form>
       </section>
 
@@ -220,12 +220,12 @@ export default function Models() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Model</th>
-                <th className="px-4 py-3">Input</th>
-                <th className="px-4 py-3">Output</th>
-                <th className="px-4 py-3">Currency</th>
-                <th className="px-4 py-3">Version</th>
-                <th className="px-4 py-3">Effective</th>
+                <th className="px-4 py-3">模型</th>
+                <th className="px-4 py-3">输入</th>
+                <th className="px-4 py-3">输出</th>
+                <th className="px-4 py-3">币种</th>
+                <th className="px-4 py-3">版本</th>
+                <th className="px-4 py-3">生效时间</th>
               </tr>
             </thead>
             <tbody>
@@ -236,7 +236,7 @@ export default function Models() {
                   <td className="px-4 py-3">{price.output_price_per_1k ?? "-"}</td>
                   <td className="px-4 py-3">{price.currency}</td>
                   <td className="px-4 py-3">{price.version}</td>
-                  <td className="px-4 py-3">{new Date(price.effective_from).toLocaleString()} - {price.effective_until ? new Date(price.effective_until).toLocaleString() : "open"}</td>
+                  <td className="px-4 py-3">{new Date(price.effective_from).toLocaleString()} - {price.effective_until ? new Date(price.effective_until).toLocaleString() : "未结束"}</td>
                 </tr>
               ))}
             </tbody>

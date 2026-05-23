@@ -63,7 +63,7 @@ export default function Users() {
       setUsers(loadedUsers);
       setRoles(loadedRoles);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load users");
+      setError(err instanceof Error ? err.message : "加载用户失败");
     }
   }, [canManageRoles, offset]);
 
@@ -82,7 +82,7 @@ export default function Users() {
       setForm({ username: "", email: "", password: "", display_name: "" });
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
+      setError(err instanceof Error ? err.message : "创建用户失败");
     }
   };
 
@@ -109,7 +109,7 @@ export default function Users() {
       setEditingId("");
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update user");
+      setError(err instanceof Error ? err.message : "更新用户失败");
     }
   };
 
@@ -123,7 +123,7 @@ export default function Users() {
       setDeleteTarget(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete user");
+      setError(err instanceof Error ? err.message : "删除用户失败");
       setDeleteTarget(null);
     }
   };
@@ -143,7 +143,7 @@ export default function Users() {
       setStatusTarget(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update user status");
+      setError(err instanceof Error ? err.message : "更新用户状态失败");
       setStatusTarget(null);
     }
   };
@@ -158,18 +158,18 @@ export default function Users() {
   return (
     <div className="space-y-5">
       <header>
-        <h1 className="text-2xl font-bold">Users</h1>
+        <h1 className="text-2xl font-bold">用户管理</h1>
       </header>
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-5" onSubmit={handleCreate}>
-          <input className={inputClass} placeholder="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required />
-          <input className={inputClass} placeholder="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
-          <input className={inputClass} placeholder="Display name" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} required />
-          <input className={inputClass} placeholder="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
-          <button className={buttonClass} type="submit">Create user</button>
+          <input className={inputClass} placeholder="用户名" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required />
+          <input className={inputClass} placeholder="邮箱" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+          <input className={inputClass} placeholder="显示名称" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} required />
+          <input className={inputClass} placeholder="密码" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+          <button className={buttonClass} type="submit">创建用户</button>
         </form>
       </section>
 
@@ -178,12 +178,12 @@ export default function Users() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Username</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Display name</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Roles</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">用户名</th>
+                <th className="px-4 py-3">邮箱</th>
+                <th className="px-4 py-3">显示名称</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3">角色</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -199,7 +199,7 @@ export default function Users() {
                       {isEditing ? <input className={inputClass} value={editForm.display_name} onChange={(e) => setEditForm({ ...editForm, display_name: e.target.value })} /> : user.display_name}
                     </td>
                     <td className="px-4 py-3">
-                      <span className={user.is_active ? "text-emerald-700" : "text-slate-500"}>{user.is_active ? "active" : "disabled"}</span>
+                      <span className={user.is_active ? "text-emerald-700" : "text-slate-500"}>{user.is_active ? "启用" : "禁用"}</span>
                     </td>
                     <td className="px-4 py-3">
                       {isEditing && canManageRoles ? (
@@ -219,14 +219,14 @@ export default function Users() {
                       <div className="flex justify-end gap-2">
                         {isEditing ? (
                           <>
-                            <button type="button" className={buttonClass} onClick={() => void saveUser(user)}>Save</button>
-                            <button type="button" className={secondaryButtonClass} onClick={() => setEditingId("")}>Cancel</button>
+                            <button type="button" className={buttonClass} onClick={() => void saveUser(user)}>保存</button>
+                            <button type="button" className={secondaryButtonClass} onClick={() => setEditingId("")}>取消</button>
                           </>
                         ) : (
                           <>
-                            <button type="button" className={secondaryButtonClass} onClick={() => startEdit(user)}>Edit</button>
-                            <button type="button" className={secondaryButtonClass} onClick={() => setStatusTarget(user)}>{user.is_active ? "Disable" : "Enable"}</button>
-                            <button type="button" className={dangerButtonClass} onClick={() => setDeleteTarget(user)}>Delete</button>
+                            <button type="button" className={secondaryButtonClass} onClick={() => startEdit(user)}>编辑</button>
+                            <button type="button" className={secondaryButtonClass} onClick={() => setStatusTarget(user)}>{user.is_active ? "禁用" : "启用"}</button>
+                            <button type="button" className={dangerButtonClass} onClick={() => setDeleteTarget(user)}>删除</button>
                           </>
                         )}
                       </div>
@@ -238,28 +238,28 @@ export default function Users() {
           </table>
         </div>
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-sm">
-          <span className="text-slate-500">Showing {users.length === 0 ? "0-0" : `${offset + 1}-${offset + users.length}`}</span>
+          <span className="text-slate-500">显示 {users.length === 0 ? "0-0" : `${offset + 1}-${offset + users.length}`}</span>
           <div className="flex gap-2">
-            <button type="button" className={secondaryButtonClass} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</button>
-            <button type="button" className={secondaryButtonClass} disabled={users.length < pageSize} onClick={() => setOffset(offset + pageSize)}>Next</button>
+            <button type="button" className={secondaryButtonClass} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>上一页</button>
+            <button type="button" className={secondaryButtonClass} disabled={users.length < pageSize} onClick={() => setOffset(offset + pageSize)}>下一页</button>
           </div>
         </div>
       </section>
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        title="Delete user"
-        message={`Delete ${deleteTarget?.username || "this user"}? This cannot be undone.`}
-        confirmLabel="Delete"
+        title="删除用户"
+        message={`确认删除 ${deleteTarget?.username || "该用户"}？此操作不可撤销。`}
+        confirmLabel="删除"
         variant="danger"
         onConfirm={() => void confirmDelete()}
         onCancel={() => setDeleteTarget(null)}
       />
       <ConfirmDialog
         open={statusTarget !== null}
-        title={statusTarget?.is_active ? "Disable user" : "Enable user"}
-        message={`${statusTarget?.is_active ? "Disable" : "Enable"} ${statusTarget?.username || "this user"}?`}
-        confirmLabel={statusTarget?.is_active ? "Disable" : "Enable"}
+        title={statusTarget?.is_active ? "禁用用户" : "启用用户"}
+        message={`确认${statusTarget?.is_active ? "禁用" : "启用"} ${statusTarget?.username || "该用户"}？`}
+        confirmLabel={statusTarget?.is_active ? "禁用" : "启用"}
         variant={statusTarget?.is_active ? "danger" : "default"}
         onConfirm={() => void confirmStatusToggle()}
         onCancel={() => setStatusTarget(null)}

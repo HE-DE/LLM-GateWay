@@ -11,6 +11,7 @@ import {
   type UsageFilters,
   type UsageTotals,
 } from "../api/client";
+import { getSession, isAdminSession } from "../auth";
 
 type Preset = "today" | "7d" | "15d" | "month" | "year" | "custom";
 
@@ -18,8 +19,35 @@ const presetOptions: Preset[] = ["today", "7d", "15d", "month", "year", "custom"
 const groupOptions = ["model", "provider", "user", "key", "status"];
 const statusOptions = ["", "success", "error", "interrupted", "timeout", "rejected"];
 const usageSourceOptions = ["", "upstream", "estimated", "manual"];
-const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
-const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
+const inputClass = "rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100";
+const buttonClass = "rounded-2xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-600";
+const presetLabels: Record<Preset, string> = {
+  today: "今天",
+  "7d": "近 7 天",
+  "15d": "近 15 天",
+  month: "本月",
+  year: "本年",
+  custom: "自定义",
+};
+const groupLabels: Record<string, string> = {
+  model: "按模型",
+  provider: "按供应商",
+  user: "按用户",
+  key: "按 Key",
+  status: "按状态",
+};
+const statusLabels: Record<string, string> = {
+  success: "成功",
+  error: "错误",
+  interrupted: "中断",
+  timeout: "超时",
+  rejected: "已拒绝",
+};
+const sourceLabels: Record<string, string> = {
+  upstream: "上游返回",
+  estimated: "估算",
+  manual: "手工修正",
+};
 
 const emptySummary: UsageTotals = {
   request_count: 0,
@@ -34,6 +62,7 @@ const emptySummary: UsageTotals = {
 };
 
 export default function Usage() {
+  const isAdmin = isAdminSession(getSession());
   const [preset, setPreset] = useState<Preset>("7d");
   const [startAt, setStartAt] = useState("");
   const [endAt, setEndAt] = useState("");
@@ -63,20 +92,20 @@ export default function Usage() {
       preset,
       start_at: preset === "custom" ? toRfc3339(startAt) : undefined,
       end_at: preset === "custom" ? toRfc3339(endAt) : undefined,
-      user_id: userId.trim() || undefined,
+      user_id: isAdmin ? userId.trim() || undefined : undefined,
       key_id: keyId.trim() || undefined,
       provider_id: providerId.trim() || undefined,
       model_id: modelId.trim() || undefined,
       status: status || undefined,
       usage_source: usageSource || undefined,
     };
-  }, [endAt, keyId, modelId, preset, providerId, startAt, status, usageSource, userId]);
+  }, [endAt, isAdmin, keyId, modelId, preset, providerId, startAt, status, usageSource, userId]);
 
   useEffect(() => {
     let cancelled = false;
     const timeout = window.setTimeout(() => {
       if (!filters) {
-        setError("Custom range requires start before end.");
+        setError("自定义时间范围需要开始时间早于结束时间。");
         return;
       }
 
@@ -99,7 +128,7 @@ export default function Usage() {
           }
         } catch (err) {
           if (!cancelled) {
-            setError(err instanceof Error ? err.message : "Failed to load usage");
+            setError(err instanceof Error ? err.message : "加载用量失败");
           }
         } finally {
           if (!cancelled) {
@@ -118,74 +147,82 @@ export default function Usage() {
 
   return (
     <div className="space-y-5">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Usage</h1>
-        <button type="button" className={buttonClass} onClick={() => setRefreshKey((value) => value + 1)}>
-          Refresh
-        </button>
+      <header className="rounded-[28px] bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="text-sm font-medium text-emerald-600">{isAdmin ? "全局用量" : "我的用量"}</div>
+            <h1 className="mt-1 text-2xl font-bold">API 日志</h1>
+            <p className="mt-2 text-sm text-slate-500">
+              {isAdmin ? "按用户、Key、供应商、模型和状态筛选网关调用记录。" : "查看当前账号的调用汇总和最近 API 日志。"}
+            </p>
+          </div>
+          <button type="button" className={buttonClass} onClick={() => setRefreshKey((value) => value + 1)}>
+            刷新
+          </button>
+        </div>
       </header>
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4">
+      <section className="rounded-[28px] bg-white p-5 shadow-sm">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
           <select className={inputClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
             {presetOptions.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {presetLabels[option]}
               </option>
             ))}
           </select>
           <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
           <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
-          <input className={inputClass} placeholder="User ID" value={userId} onChange={(event) => setUserId(event.target.value)} />
+          {isAdmin && <input className={inputClass} placeholder="用户 ID" value={userId} onChange={(event) => setUserId(event.target.value)} />}
           <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
-          <input className={inputClass} placeholder="Provider ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
-          <input className={inputClass} placeholder="Model ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
+          <input className={inputClass} placeholder="供应商 ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
+          <input className={inputClass} placeholder="模型 ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
           <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
             {statusOptions.map((option) => (
               <option key={option || "all"} value={option}>
-                {option || "all statuses"}
+                {option ? statusLabels[option] || option : "全部状态"}
               </option>
             ))}
           </select>
           <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
             {usageSourceOptions.map((option) => (
               <option key={option || "all"} value={option}>
-                {option || "all sources"}
+                {option ? sourceLabels[option] || option : "全部来源"}
               </option>
             ))}
           </select>
           <select className={inputClass} value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>
             {groupOptions.map((option) => (
               <option key={option} value={option}>
-                group by {option}
+                {groupLabels[option] || option}
               </option>
             ))}
           </select>
-          <div className="flex items-center text-sm text-slate-500 xl:col-span-2">{loading ? "Loading usage data..." : "Showing latest 50 breakdown rows and events."}</div>
+          <div className="flex items-center text-sm text-slate-500 xl:col-span-2">{loading ? "正在加载用量数据..." : "展示最新 50 条拆分和事件记录。"}</div>
         </div>
       </section>
 
-      <section className="grid gap-3 md:grid-cols-4">
-        <Stat label="Requests" value={formatNumber(summary.request_count)} />
-        <Stat label="Success / Error" value={`${formatNumber(summary.success_count)} / ${formatNumber(summary.error_count)}`} />
-        <Stat label="Tokens" value={formatNumber(summary.total_tokens)} />
-        <Stat label="Internal cost" value={formatMoney(summary.internal_cost)} />
+      <section className="grid gap-4 md:grid-cols-4">
+        <Stat label="请求数" value={formatNumber(summary.request_count)} />
+        <Stat label="成功 / 错误" value={`${formatNumber(summary.success_count)} / ${formatNumber(summary.error_count)}`} />
+        <Stat label="Token 总量" value={formatNumber(summary.total_tokens)} />
+        <Stat label="内部成本" value={formatMoney(summary.internal_cost)} />
       </section>
 
-      <Table title="Daily">
+      <Table title="每日趋势">
         <table className="w-full min-w-[900px] text-left text-sm">
-          <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-3">Date</th>
-              <th className="px-4 py-3">Requests</th>
-              <th className="px-4 py-3">Success</th>
-              <th className="px-4 py-3">Errors</th>
-              <th className="px-4 py-3">Input</th>
-              <th className="px-4 py-3">Output</th>
-              <th className="px-4 py-3">Total</th>
-              <th className="px-4 py-3">Cost</th>
+              <th className="px-4 py-3">日期</th>
+              <th className="px-4 py-3">请求</th>
+              <th className="px-4 py-3">成功</th>
+              <th className="px-4 py-3">错误</th>
+              <th className="px-4 py-3">输入</th>
+              <th className="px-4 py-3">输出</th>
+              <th className="px-4 py-3">总量</th>
+              <th className="px-4 py-3">成本</th>
             </tr>
           </thead>
           <tbody>
@@ -205,24 +242,24 @@ export default function Usage() {
         </table>
       </Table>
 
-      <Table title="Breakdown">
+      <Table title="维度拆分">
         <table className="w-full min-w-[900px] text-left text-sm">
-          <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-3">Group</th>
+              <th className="px-4 py-3">分组</th>
               <th className="px-4 py-3">ID</th>
-              <th className="px-4 py-3">Requests</th>
-              <th className="px-4 py-3">Success</th>
-              <th className="px-4 py-3">Errors</th>
-              <th className="px-4 py-3">Tokens</th>
-              <th className="px-4 py-3">Estimated</th>
-              <th className="px-4 py-3">Cost</th>
+              <th className="px-4 py-3">请求</th>
+              <th className="px-4 py-3">成功</th>
+              <th className="px-4 py-3">错误</th>
+              <th className="px-4 py-3">Token</th>
+              <th className="px-4 py-3">估算</th>
+              <th className="px-4 py-3">成本</th>
             </tr>
           </thead>
           <tbody>
             {breakdown.map((row) => (
               <tr key={`${row.group_id}-${row.group_name}`} className="border-b last:border-0">
-                <td className="px-4 py-3 font-medium">{row.group_name || "unknown"}</td>
+                <td className="px-4 py-3 font-medium">{row.group_name || "未知"}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{row.group_id}</td>
                 <td className="px-4 py-3">{formatNumber(row.request_count)}</td>
                 <td className="px-4 py-3">{formatNumber(row.success_count)}</td>
@@ -236,19 +273,19 @@ export default function Usage() {
         </table>
       </Table>
 
-      <Table title="Events">
+      <Table title="最近事件">
         <table className="w-full min-w-[1100px] text-left text-sm">
-          <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b bg-slate-50 text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-3">Created</th>
-              <th className="px-4 py-3">Request</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Source</th>
-              <th className="px-4 py-3">Model</th>
-              <th className="px-4 py-3">Provider</th>
-              <th className="px-4 py-3">Tokens</th>
-              <th className="px-4 py-3">Latency</th>
-              <th className="px-4 py-3">Cost</th>
+              <th className="px-4 py-3">时间</th>
+              <th className="px-4 py-3">请求</th>
+              <th className="px-4 py-3">状态</th>
+              <th className="px-4 py-3">来源</th>
+              <th className="px-4 py-3">模型</th>
+              <th className="px-4 py-3">供应商</th>
+              <th className="px-4 py-3">Token</th>
+              <th className="px-4 py-3">延迟</th>
+              <th className="px-4 py-3">成本</th>
             </tr>
           </thead>
           <tbody>
@@ -256,8 +293,8 @@ export default function Usage() {
               <tr key={event.id} className="border-b last:border-0">
                 <td className="px-4 py-3 whitespace-nowrap">{formatDate(event.created_at)}</td>
                 <td className="px-4 py-3 font-mono text-xs">{event.request_id}</td>
-                <td className="px-4 py-3">{event.request_status}</td>
-                <td className="px-4 py-3">{event.usage_source}</td>
+                <td className="px-4 py-3">{statusLabels[event.request_status] || event.request_status}</td>
+                <td className="px-4 py-3">{sourceLabels[event.usage_source] || event.usage_source}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{event.model_id}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-600">{event.provider_id}</td>
                 <td className="px-4 py-3">{formatNumber(event.total_tokens)}</td>
@@ -274,17 +311,17 @@ export default function Usage() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <div className="text-xs font-medium uppercase text-slate-500">{label}</div>
-      <div className="mt-2 text-xl font-semibold">{value}</div>
+    <div className="rounded-[28px] bg-white p-5 shadow-sm">
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="mt-2 text-2xl font-bold text-slate-950">{value}</div>
     </div>
   );
 }
 
 function Table({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">{title}</div>
+    <section className="overflow-hidden rounded-[28px] bg-white shadow-sm">
+      <div className="border-b border-slate-100 px-5 py-4 text-sm font-semibold">{title}</div>
       <div className="overflow-x-auto">{children}</div>
     </section>
   );

@@ -17,6 +17,38 @@ const presetOptions: Preset[] = ["today", "7d", "15d", "month", "year", "custom"
 const exportTypes: ExportType[] = ["usage_summary", "usage_events", "budget_report"];
 const statusOptions = ["", "success", "error", "interrupted", "timeout", "rejected"];
 const usageSourceOptions = ["", "upstream", "estimated", "manual"];
+const presetLabels: Record<Preset, string> = {
+  today: "今天",
+  "7d": "近 7 天",
+  "15d": "近 15 天",
+  month: "本月",
+  year: "本年",
+  custom: "自定义",
+};
+const exportTypeLabels: Record<ExportType, string> = {
+  usage_summary: "用量汇总",
+  usage_events: "用量事件",
+  budget_report: "预算报表",
+};
+const requestStatusLabels: Record<string, string> = {
+  success: "成功",
+  error: "错误",
+  interrupted: "中断",
+  timeout: "超时",
+  rejected: "已拒绝",
+};
+const usageSourceLabels: Record<string, string> = {
+  upstream: "上游返回",
+  estimated: "估算",
+  manual: "手工修正",
+};
+const taskStatusLabels: Record<string, string> = {
+  pending: "等待",
+  running: "运行中",
+  success: "成功",
+  failed: "失败",
+  cancelled: "已取消",
+};
 const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
 const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
 const secondaryButtonClass = "rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50";
@@ -42,7 +74,7 @@ export default function Exports() {
     try {
       setTasks(await listExports({ limit: 50 }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load exports");
+      setError(err instanceof Error ? err.message : "加载导出任务失败");
     }
   }, []);
 
@@ -57,11 +89,11 @@ export default function Exports() {
     event.preventDefault();
     setError("");
     if (preset === "custom" && (!startAt || !endAt)) {
-      setError("Custom range requires both start and end.");
+      setError("自定义范围需要开始和结束时间。");
       return;
     }
     if (preset === "custom" && !validCustomRange(startAt, endAt)) {
-      setError("Custom range requires start before end.");
+      setError("自定义范围需要开始时间早于结束时间。");
       return;
     }
 
@@ -83,7 +115,7 @@ export default function Exports() {
       await createExport(body);
       await loadExports();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create export");
+      setError(err instanceof Error ? err.message : "创建导出任务失败");
     } finally {
       setLoading(false);
     }
@@ -99,7 +131,7 @@ export default function Exports() {
       setCancelTarget(null);
       await loadExports();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to cancel export");
+      setError(err instanceof Error ? err.message : "取消导出任务失败");
       setCancelTarget(null);
     }
   };
@@ -117,16 +149,16 @@ export default function Exports() {
       link.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download export");
+      setError(err instanceof Error ? err.message : "下载导出文件失败");
     }
   };
 
   return (
     <div className="space-y-5">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Exports</h1>
+        <h1 className="text-2xl font-bold">导出任务</h1>
         <button type="button" className={secondaryButtonClass} onClick={() => void loadExports()}>
-          Refresh
+          刷新
         </button>
       </header>
 
@@ -137,40 +169,40 @@ export default function Exports() {
           <select className={inputClass} value={type} onChange={(event) => setType(event.target.value as ExportType)}>
             {exportTypes.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {exportTypeLabels[option]}
               </option>
             ))}
           </select>
           <select className={inputClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
             {presetOptions.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {presetLabels[option]}
               </option>
             ))}
           </select>
           <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
           <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
-          <input className={inputClass} placeholder="User ID" value={userId} onChange={(event) => setUserId(event.target.value)} />
+          <input className={inputClass} placeholder="用户 ID" value={userId} onChange={(event) => setUserId(event.target.value)} />
           <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
-          <input className={inputClass} placeholder="Provider ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
-          <input className={inputClass} placeholder="Model ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
+          <input className={inputClass} placeholder="供应商 ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
+          <input className={inputClass} placeholder="模型 ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
           <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
             {statusOptions.map((option) => (
               <option key={option || "all"} value={option}>
-                {option || "all statuses"}
+                {option ? requestStatusLabels[option] || option : "全部状态"}
               </option>
             ))}
           </select>
           <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
             {usageSourceOptions.map((option) => (
               <option key={option || "all"} value={option}>
-                {option || "all sources"}
+                {option ? usageSourceLabels[option] || option : "全部来源"}
               </option>
             ))}
           </select>
           <div className="flex gap-2 xl:col-span-2">
             <button type="submit" className={buttonClass} disabled={loading}>
-              {loading ? "Creating..." : "Create export"}
+              {loading ? "创建中..." : "创建导出"}
             </button>
           </div>
         </form>
@@ -181,14 +213,14 @@ export default function Exports() {
           <table className="w-full min-w-[1100px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Created</th>
-                <th className="px-4 py-3">Type</th>
-                <th className="px-4 py-3">Range</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Rows</th>
-                <th className="px-4 py-3">Size</th>
-                <th className="px-4 py-3">Error</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">创建时间</th>
+                <th className="px-4 py-3">类型</th>
+                <th className="px-4 py-3">范围</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3">行数</th>
+                <th className="px-4 py-3">大小</th>
+                <th className="px-4 py-3">错误</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -198,10 +230,10 @@ export default function Exports() {
                 return (
                   <tr key={task.id} className="border-b last:border-0">
                     <td className="px-4 py-3 whitespace-nowrap">{formatDate(task.created_at)}</td>
-                    <td className="px-4 py-3">{String(params.type || "")}</td>
+                    <td className="px-4 py-3">{exportTypeLabel(params.type)}</td>
                     <td className="px-4 py-3">{rangeLabel(params)}</td>
                     <td className="px-4 py-3">
-                      <span className={statusClass(task.status)}>{task.status}</span>
+                      <span className={statusClass(task.status)}>{taskStatusLabels[task.status] || task.status}</span>
                     </td>
                     <td className="px-4 py-3">{formatNumber(task.record_count)}</td>
                     <td className="px-4 py-3">{formatBytes(task.file_size_bytes)}</td>
@@ -210,12 +242,12 @@ export default function Exports() {
                       <div className="flex justify-end gap-2">
                         {task.status === "success" && (
                           <button type="button" className={secondaryButtonClass} onClick={() => void downloadTask(task)}>
-                            Download
+                            下载
                           </button>
                         )}
                         {canCancel && (
                           <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50" onClick={() => setCancelTarget(task)}>
-                            Cancel
+                            取消
                           </button>
                         )}
                       </div>
@@ -230,9 +262,9 @@ export default function Exports() {
 
       <ConfirmDialog
         open={cancelTarget !== null}
-        title="Cancel export"
-        message="Cancel this export task? Running work may stop before a file is produced."
-        confirmLabel="Cancel export"
+        title="取消导出"
+        message="确认取消该导出任务？运行中的任务可能不会生成文件。"
+        confirmLabel="取消导出"
         variant="danger"
         onConfirm={() => void confirmCancel()}
         onCancel={() => setCancelTarget(null)}
@@ -251,13 +283,19 @@ function validCustomRange(start: string, end: string) {
 
 function rangeLabel(params: Record<string, unknown>) {
   if (params.preset !== "custom") {
-    return String(params.preset || "");
+    const preset = String(params.preset || "") as Preset;
+    return presetLabels[preset] || preset;
   }
-  return `${shortDate(params.start_at)} to ${shortDate(params.end_at)}`;
+  return `${shortDate(params.start_at)} 至 ${shortDate(params.end_at)}`;
 }
 
 function shortDate(value: unknown) {
   return typeof value === "string" ? new Date(value).toLocaleString() : "";
+}
+
+function exportTypeLabel(value: unknown) {
+  const type = String(value || "") as ExportType;
+  return exportTypeLabels[type] || type;
 }
 
 function statusClass(status: string) {

@@ -34,7 +34,7 @@ export default function Budgets() {
         is_active: filter.is_active === "" ? undefined : filter.is_active === "true",
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load budgets");
+      setError(err instanceof Error ? err.message : "加载预算失败");
     }
   }, [filter.is_active, filter.target_id, filter.target_type]);
 
@@ -57,7 +57,7 @@ export default function Budgets() {
       setForm(defaults);
       await loadBudgets();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create budget");
+      setError(err instanceof Error ? err.message : "创建预算失败");
     }
   };
 
@@ -71,7 +71,7 @@ export default function Budgets() {
       setToggleTarget(null);
       await loadBudgets();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update budget");
+      setError(err instanceof Error ? err.message : "更新预算失败");
       setToggleTarget(null);
     }
   };
@@ -79,53 +79,53 @@ export default function Budgets() {
   return (
     <div className="space-y-5">
       <header>
-        <h1 className="text-2xl font-bold">Budgets</h1>
+        <h1 className="text-2xl font-bold">预算策略</h1>
       </header>
 
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={saveBudget}>
-          <input className={inputClass} placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+          <input className={inputClass} placeholder="名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <select className={inputClass} value={form.target_type} onChange={(e) => setForm({ ...form, target_type: e.target.value, target_id: e.target.value === "global" ? null : form.target_id })}>
-            <option value="global">global</option>
-            <option value="user">user</option>
-            <option value="key">key</option>
-            <option value="model">model</option>
+            <option value="global">全局</option>
+            <option value="user">用户</option>
+            <option value="key">Key</option>
+            <option value="model">模型</option>
           </select>
-          <input className={inputClass} placeholder="Target ID" value={form.target_id || ""} onChange={(e) => setForm({ ...form, target_id: e.target.value })} disabled={form.target_type === "global"} />
+          <input className={inputClass} placeholder="目标 ID" value={form.target_id || ""} onChange={(e) => setForm({ ...form, target_id: e.target.value })} disabled={form.target_type === "global"} />
           <select className={inputClass} value={form.budget_type} onChange={(e) => setForm({ ...form, budget_type: e.target.value })}>
-            <option value="daily">daily</option>
-            <option value="monthly">monthly</option>
-            <option value="total">total</option>
+            <option value="daily">每日</option>
+            <option value="monthly">每月</option>
+            <option value="total">总量</option>
           </select>
-          <input className={inputClass} placeholder="Currency limit" value={form.limit_currency || ""} onChange={(e) => setForm({ ...form, limit_currency: e.target.value })} />
-          <input className={inputClass} placeholder="Token limit" type="number" min="1" value={form.limit_tokens || ""} onChange={(e) => setForm({ ...form, limit_tokens: e.target.value ? Number(e.target.value) : null })} />
+          <input className={inputClass} placeholder="金额上限" value={form.limit_currency || ""} onChange={(e) => setForm({ ...form, limit_currency: e.target.value })} />
+          <input className={inputClass} placeholder="Token 上限" type="number" min="1" value={form.limit_tokens || ""} onChange={(e) => setForm({ ...form, limit_tokens: e.target.value ? Number(e.target.value) : null })} />
           <select className={inputClass} value={form.action_on_exceed} onChange={(e) => setForm({ ...form, action_on_exceed: e.target.value })}>
-            <option value="block">block</option>
+            <option value="block">阻断</option>
           </select>
           <select className={inputClass} value={String(form.is_active)} onChange={(e) => setForm({ ...form, is_active: e.target.value === "true" })}>
-            <option value="true">active</option>
-            <option value="false">disabled</option>
+            <option value="true">启用</option>
+            <option value="false">禁用</option>
           </select>
-          <button className={buttonClass} type="submit">Create budget</button>
+          <button className={buttonClass} type="submit">创建预算</button>
         </form>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="grid gap-3 md:grid-cols-3">
           <select className={inputClass} value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
-            <option value="">all targets</option>
-            <option value="global">global</option>
-            <option value="user">user</option>
-            <option value="key">key</option>
-            <option value="model">model</option>
+            <option value="">全部目标</option>
+            <option value="global">全局</option>
+            <option value="user">用户</option>
+            <option value="key">Key</option>
+            <option value="model">模型</option>
           </select>
-          <input className={inputClass} placeholder="Target ID filter" value={filter.target_id} onChange={(e) => setFilter({ ...filter, target_id: e.target.value })} />
+          <input className={inputClass} placeholder="目标 ID 过滤" value={filter.target_id} onChange={(e) => setFilter({ ...filter, target_id: e.target.value })} />
           <select className={inputClass} value={filter.is_active} onChange={(e) => setFilter({ ...filter, is_active: e.target.value })}>
-            <option value="">all states</option>
-            <option value="true">active</option>
-            <option value="false">disabled</option>
+            <option value="">全部状态</option>
+            <option value="true">启用</option>
+            <option value="false">禁用</option>
           </select>
         </div>
       </section>
@@ -135,30 +135,30 @@ export default function Budgets() {
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Target</th>
-                <th className="px-4 py-3">Type</th>
-                <th className="px-4 py-3">Limits</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">State</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">名称</th>
+                <th className="px-4 py-3">目标</th>
+                <th className="px-4 py-3">类型</th>
+                <th className="px-4 py-3">限制</th>
+                <th className="px-4 py-3">动作</th>
+                <th className="px-4 py-3">状态</th>
+                <th className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {budgets.map((budget) => (
                 <tr key={budget.id} className="border-b last:border-0">
                   <td className="px-4 py-3 font-medium">{budget.name}</td>
-                  <td className="px-4 py-3">{budget.target_type}{budget.target_id ? `: ${budget.target_id}` : ""}</td>
-                  <td className="px-4 py-3">{budget.budget_type}</td>
+                  <td className="px-4 py-3">{targetLabel(budget.target_type)}{budget.target_id ? `: ${budget.target_id}` : ""}</td>
+                  <td className="px-4 py-3">{budgetTypeLabel(budget.budget_type)}</td>
                   <td className="px-4 py-3">
                     <span>{budget.limit_currency ?? "-"}</span>
                     <span className="ml-2 text-slate-500">{budget.limit_tokens ? `${budget.limit_tokens} tokens` : ""}</span>
                   </td>
-                  <td className="px-4 py-3">{budget.action_on_exceed}</td>
-                  <td className="px-4 py-3">{budget.is_active ? "active" : "disabled"}</td>
+                  <td className="px-4 py-3">{actionLabel(budget.action_on_exceed)}</td>
+                  <td className="px-4 py-3">{budget.is_active ? "启用" : "禁用"}</td>
                   <td className="px-4 py-3 text-right">
                     <button type="button" className={secondaryButtonClass} onClick={() => setToggleTarget(budget)}>
-                      {budget.is_active ? "Disable" : "Enable"}
+                      {budget.is_active ? "禁用" : "启用"}
                     </button>
                   </td>
                 </tr>
@@ -170,13 +170,28 @@ export default function Budgets() {
 
       <ConfirmDialog
         open={toggleTarget !== null}
-        title={toggleTarget?.is_active ? "Disable budget" : "Enable budget"}
-        message={`${toggleTarget?.is_active ? "Disable" : "Enable"} ${toggleTarget?.name || "this budget"}?`}
-        confirmLabel={toggleTarget?.is_active ? "Disable" : "Enable"}
+        title={toggleTarget?.is_active ? "禁用预算" : "启用预算"}
+        message={`确认${toggleTarget?.is_active ? "禁用" : "启用"} ${toggleTarget?.name || "该预算"}？`}
+        confirmLabel={toggleTarget?.is_active ? "禁用" : "启用"}
         variant="danger"
         onConfirm={() => void confirmToggle()}
         onCancel={() => setToggleTarget(null)}
       />
     </div>
   );
+}
+
+function targetLabel(value: string) {
+  const labels: Record<string, string> = { global: "全局", user: "用户", key: "Key", model: "模型" };
+  return labels[value] || value;
+}
+
+function budgetTypeLabel(value: string) {
+  const labels: Record<string, string> = { daily: "每日", monthly: "每月", total: "总量" };
+  return labels[value] || value;
+}
+
+function actionLabel(value: string) {
+  const labels: Record<string, string> = { block: "阻断", alert_only: "仅告警", reduce_rate: "降速" };
+  return labels[value] || value;
 }
