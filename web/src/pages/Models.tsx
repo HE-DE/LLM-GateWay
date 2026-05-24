@@ -38,7 +38,7 @@ const priceDefaults: PriceRequest = {
 };
 
 const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
-const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
+const buttonClass = "h-10 w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
 const secondaryButtonClass = "rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50";
 
 export default function Models() {
@@ -185,9 +185,9 @@ export default function Models() {
             <input className={`${inputClass} w-full`} type="number" min="1" value={modelForm.max_output_tokens} onChange={(e) => setModelForm({ ...modelForm, max_output_tokens: Number(e.target.value) })} aria-label="最大输出 tokens" title="单次请求允许生成的最大输出 Token 数，会参与 TPM 和预算预估。" />
             <span className="block px-1 text-xs text-slate-500">最大输出：单次响应最多可生成的 Token 数。</span>
           </label>
-          <div className="flex gap-2 xl:col-span-2">
+          <div className="flex gap-2">
             <button type="submit" className={buttonClass}>{editingId ? "更新模型" : "创建模型"}</button>
-            {editingId && <button type="button" className={secondaryButtonClass} onClick={startCreate}>取消</button>}
+            {editingId && <button type="button" className={`${secondaryButtonClass} h-10 w-full`} onClick={startCreate}>取消</button>}
           </div>
         </form>
       </section>
@@ -237,7 +237,7 @@ export default function Models() {
           </select>
           <input className={inputClass} placeholder="输入 / 1M" value={priceForm.input_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, input_price_per_1k: e.target.value })} required title="按每百万 Token 输入价格填写，提交时会换算为系统内部每千 Token 价格。" />
           <input className={inputClass} placeholder="输出 / 1M" value={priceForm.output_price_per_1k} onChange={(e) => setPriceForm({ ...priceForm, output_price_per_1k: e.target.value })} required title="按每百万 Token 输出价格填写，提交时会换算为系统内部每千 Token 价格。" />
-          <input className={inputClass} placeholder="币种" value={priceForm.currency || ""} onChange={(e) => setPriceForm({ ...priceForm, currency: e.target.value })} />
+          <div className="flex h-10 items-center rounded-md border border-slate-300 bg-slate-50 px-3 text-sm text-slate-700" title="币种固定为人民币，不可修改。">人民币 CNY</div>
           <input className={inputClass} placeholder="缓存命中 / 1M" value={priceForm.cache_hit_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_hit_price_per_1k: e.target.value })} title="按每百万 Token 缓存命中价格填写。" />
           <input className={inputClass} placeholder="缓存未命中 / 1M" value={priceForm.cache_miss_price_per_1k || ""} onChange={(e) => setPriceForm({ ...priceForm, cache_miss_price_per_1k: e.target.value })} title="按每百万 Token 缓存未命中价格填写。" />
           <input className={inputClass} type="datetime-local" value={priceForm.effective_from || ""} onChange={(e) => setPriceForm({ ...priceForm, effective_from: e.target.value })} aria-label="生效时间" />

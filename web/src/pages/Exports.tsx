@@ -5,8 +5,16 @@ import {
   createExport,
   downloadExport,
   listExports,
+  listKeys,
+  listModels,
+  listProviders,
+  listUsers,
   type CreateExportRequest,
   type ExportTask,
+  type Model,
+  type Provider,
+  type User,
+  type VirtualKey,
 } from "../api/client";
 import ConfirmDialog from "../components/ConfirmDialog";
 
@@ -50,11 +58,16 @@ const taskStatusLabels: Record<string, string> = {
   cancelled: "已取消",
 };
 const inputClass = "rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400";
-const buttonClass = "rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800";
+const controlClass = `${inputClass} h-10 w-full disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`;
+const buttonClass = "h-10 w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400";
 const secondaryButtonClass = "rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50";
 
 export default function Exports() {
   const [tasks, setTasks] = useState<ExportTask[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [keys, setKeys] = useState<VirtualKey[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [type, setType] = useState<ExportType>("usage_summary");
   const [preset, setPreset] = useState<Preset>("7d");
   const [startAt, setStartAt] = useState("");
@@ -84,6 +97,26 @@ export default function Exports() {
     }, 0);
     return () => window.clearTimeout(timeout);
   }, [loadExports]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(async () => {
+      try {
+        const [loadedUsers, loadedKeys, loadedProviders, loadedModels] = await Promise.all([
+          listUsers({ limit: 200 }),
+          listKeys(),
+          listProviders(),
+          listModels("all"),
+        ]);
+        setUsers(loadedUsers);
+        setKeys(loadedKeys);
+        setProviders(loadedProviders);
+        setModels(loadedModels);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "加载筛选项失败");
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   const createTask = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -166,45 +199,85 @@ export default function Exports() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-6" onSubmit={createTask}>
-          <select className={inputClass} value={type} onChange={(event) => setType(event.target.value as ExportType)}>
-            {exportTypes.map((option) => (
-              <option key={option} value={option}>
-                {exportTypeLabels[option]}
-              </option>
-            ))}
-          </select>
-          <select className={inputClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
-            {presetOptions.map((option) => (
-              <option key={option} value={option}>
-                {presetLabels[option]}
-              </option>
-            ))}
-          </select>
-          <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
-          <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
-          <input className={inputClass} placeholder="用户 ID" value={userId} onChange={(event) => setUserId(event.target.value)} />
-          <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
-          <input className={inputClass} placeholder="供应商 ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
-          <input className={inputClass} placeholder="模型 ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
-          <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
-            {statusOptions.map((option) => (
-              <option key={option || "all"} value={option}>
-                {option ? requestStatusLabels[option] || option : "全部状态"}
-              </option>
-            ))}
-          </select>
-          <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
-            {usageSourceOptions.map((option) => (
-              <option key={option || "all"} value={option}>
-                {option ? usageSourceLabels[option] || option : "全部来源"}
-              </option>
-            ))}
-          </select>
-          <div className="flex gap-2 xl:col-span-2">
+          <FormField label="导出类型">
+            <select className={controlClass} value={type} onChange={(event) => setType(event.target.value as ExportType)}>
+              {exportTypes.map((option) => (
+                <option key={option} value={option}>
+                  {exportTypeLabels[option]}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="时间范围">
+            <select className={controlClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
+              {presetOptions.map((option) => (
+                <option key={option} value={option}>
+                  {presetLabels[option]}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="开始时间" hint={preset !== "custom" ? "选择自定义后可填写" : ""}>
+            <input className={controlClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
+          </FormField>
+          <FormField label="结束时间" hint={preset !== "custom" ? "选择自定义后可填写" : ""}>
+            <input className={controlClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
+          </FormField>
+          <FormField label="用户">
+            <select className={controlClass} value={userId} onChange={(event) => setUserId(event.target.value)}>
+              <option value="">全部用户</option>
+              {users.map((user) => (
+                <option key={user.id} value={user.id}>{userLabel(user)}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="Key">
+            <select className={controlClass} value={keyId} onChange={(event) => setKeyId(event.target.value)}>
+              <option value="">全部 Key</option>
+              {keys.map((key) => (
+                <option key={key.id} value={key.id}>{keyLabel(key)}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="供应商">
+            <select className={controlClass} value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+              <option value="">全部供应商</option>
+              {providers.map((provider) => (
+                <option key={provider.id} value={provider.id}>{providerLabel(provider)}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="模型">
+            <select className={controlClass} value={modelId} onChange={(event) => setModelId(event.target.value)}>
+              <option value="">全部模型</option>
+              {models.map((model) => (
+                <option key={model.id} value={model.id}>{modelLabel(model)}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="请求状态">
+            <select className={controlClass} value={status} onChange={(event) => setStatus(event.target.value)}>
+              {statusOptions.map((option) => (
+                <option key={option || "all"} value={option}>
+                  {option ? requestStatusLabels[option] || option : "全部状态"}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="用量来源">
+            <select className={controlClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
+              {usageSourceOptions.map((option) => (
+                <option key={option || "all"} value={option}>
+                  {option ? usageSourceLabels[option] || option : "全部来源"}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="操作">
             <button type="submit" className={buttonClass} disabled={loading}>
               {loading ? "创建中..." : "创建导出"}
             </button>
-          </div>
+          </FormField>
         </form>
       </section>
 
@@ -279,6 +352,32 @@ function toRfc3339(value: string) {
 
 function validCustomRange(start: string, end: string) {
   return Boolean(start && end && new Date(start).getTime() < new Date(end).getTime());
+}
+
+function FormField({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="grid min-w-0 grid-rows-[18px_40px_18px] gap-1 text-sm">
+      <span className="truncate text-xs font-medium text-slate-600">{label}</span>
+      {children}
+      <span className="truncate text-xs text-slate-500">{hint || ""}</span>
+    </label>
+  );
+}
+
+function userLabel(user: User) {
+  return `${user.display_name || user.username} (${user.username})`;
+}
+
+function keyLabel(key: VirtualKey) {
+  return `${key.name} (${key.masked_key})`;
+}
+
+function providerLabel(provider: Provider) {
+  return `${provider.name} (${provider.provider_type})`;
+}
+
+function modelLabel(model: Model) {
+  return model.platform_name;
 }
 
 function rangeLabel(params: Record<string, unknown>) {

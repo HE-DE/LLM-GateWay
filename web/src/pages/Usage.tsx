@@ -5,21 +5,31 @@ import {
   getUsageDaily,
   getUsageEvents,
   getUsageSummary,
+  listKeys,
+  listModels,
+  listProviders,
+  listUsers,
+  type Model,
+  type Provider,
   type UsageBreakdown,
   type UsageDaily,
   type UsageEvent,
   type UsageFilters,
   type UsageTotals,
+  type User,
+  type VirtualKey,
 } from "../api/client";
 import { getSession, isAdminSession } from "../auth";
 
 type Preset = "today" | "7d" | "15d" | "month" | "year" | "custom";
+type FilterOption = { value: string; label: string };
 
 const presetOptions: Preset[] = ["today", "7d", "15d", "month", "year", "custom"];
 const groupOptions = ["model", "provider", "user", "key", "status"];
 const statusOptions = ["", "success", "error", "interrupted", "timeout", "rejected"];
 const usageSourceOptions = ["", "upstream", "estimated", "manual"];
 const inputClass = "rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100";
+const controlClass = `${inputClass} h-10 w-full disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`;
 const buttonClass = "rounded-2xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-600";
 const presetLabels: Record<Preset, string> = {
   today: "今天",
@@ -63,6 +73,13 @@ const emptySummary: UsageTotals = {
 
 export default function Usage() {
   const isAdmin = isAdminSession(getSession());
+  const [users, setUsers] = useState<User[]>([]);
+  const [keys, setKeys] = useState<VirtualKey[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
+  const [visibleKeys, setVisibleKeys] = useState<FilterOption[]>([]);
+  const [visibleProviders, setVisibleProviders] = useState<FilterOption[]>([]);
+  const [visibleModels, setVisibleModels] = useState<FilterOption[]>([]);
   const [preset, setPreset] = useState<Preset>("7d");
   const [startAt, setStartAt] = useState("");
   const [endAt, setEndAt] = useState("");
@@ -100,6 +117,42 @@ export default function Usage() {
       usage_source: usageSource || undefined,
     };
   }, [endAt, isAdmin, keyId, modelId, preset, providerId, startAt, status, usageSource, userId]);
+
+  const optionFilters = useMemo<UsageFilters | null>(() => {
+    if (preset === "custom" && (!startAt || !endAt)) {
+      return null;
+    }
+    if (preset === "custom" && !validCustomRange(startAt, endAt)) {
+      return null;
+    }
+    return {
+      preset,
+      start_at: preset === "custom" ? toRfc3339(startAt) : undefined,
+      end_at: preset === "custom" ? toRfc3339(endAt) : undefined,
+      status: status || undefined,
+      usage_source: usageSource || undefined,
+    };
+  }, [endAt, preset, startAt, status, usageSource]);
+
+  const userOptions = useMemo<FilterOption[]>(() => users.map((user) => ({ value: user.id, label: userLabel(user) })), [users]);
+  const keyOptions = useMemo<FilterOption[]>(() => {
+    if (!isAdmin) {
+      return visibleKeys;
+    }
+    return keys.map((key) => ({ value: key.id, label: keyLabel(key) }));
+  }, [isAdmin, keys, visibleKeys]);
+  const providerOptions = useMemo<FilterOption[]>(() => {
+    if (!isAdmin) {
+      return visibleProviders;
+    }
+    return providers.map((provider) => ({ value: provider.id, label: providerLabel(provider) }));
+  }, [isAdmin, providers, visibleProviders]);
+  const modelOptions = useMemo<FilterOption[]>(() => {
+    if (!isAdmin) {
+      return visibleModels;
+    }
+    return models.map((model) => ({ value: model.id, label: modelLabel(model) }));
+  }, [isAdmin, models, visibleModels]);
 
   useEffect(() => {
     let cancelled = false;
@@ -145,6 +198,58 @@ export default function Usage() {
     };
   }, [filters, groupBy, refreshKey]);
 
+  useEffect(() => {
+    if (!isAdmin) {
+      return;
+    }
+    const timeout = window.setTimeout(async () => {
+      try {
+        const [loadedUsers, loadedKeys, loadedProviders, loadedModels] = await Promise.all([
+          listUsers({ limit: 200 }),
+          listKeys(),
+          listProviders(),
+          listModels("all"),
+        ]);
+        setUsers(loadedUsers);
+        setKeys(loadedKeys);
+        setProviders(loadedProviders);
+        setModels(loadedModels);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "加载筛选项失败");
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (isAdmin || !optionFilters) {
+      return;
+    }
+    let cancelled = false;
+    const timeout = window.setTimeout(async () => {
+      try {
+        const [keyRows, providerRows, modelRows] = await Promise.all([
+          getUsageBreakdown({ ...optionFilters, group_by: "key", limit: 200 }),
+          getUsageBreakdown({ ...optionFilters, group_by: "provider", limit: 200 }),
+          getUsageBreakdown({ ...optionFilters, group_by: "model", limit: 200 }),
+        ]);
+        if (!cancelled) {
+          setVisibleKeys(breakdownOptions(keyRows));
+          setVisibleProviders(breakdownOptions(providerRows));
+          setVisibleModels(breakdownOptions(modelRows));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "加载筛选项失败");
+        }
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [isAdmin, optionFilters]);
+
   return (
     <div className="space-y-5">
       <header className="rounded-[28px] bg-white p-5 shadow-sm">
@@ -166,41 +271,85 @@ export default function Usage() {
 
       <section className="rounded-[28px] bg-white p-5 shadow-sm">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-          <select className={inputClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
-            {presetOptions.map((option) => (
-              <option key={option} value={option}>
-                {presetLabels[option]}
-              </option>
-            ))}
-          </select>
-          <input className={inputClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
-          <input className={inputClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
-          {isAdmin && <input className={inputClass} placeholder="用户 ID" value={userId} onChange={(event) => setUserId(event.target.value)} />}
-          <input className={inputClass} placeholder="Key ID" value={keyId} onChange={(event) => setKeyId(event.target.value)} />
-          <input className={inputClass} placeholder="供应商 ID" value={providerId} onChange={(event) => setProviderId(event.target.value)} />
-          <input className={inputClass} placeholder="模型 ID" value={modelId} onChange={(event) => setModelId(event.target.value)} />
-          <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
-            {statusOptions.map((option) => (
-              <option key={option || "all"} value={option}>
-                {option ? statusLabels[option] || option : "全部状态"}
-              </option>
-            ))}
-          </select>
-          <select className={inputClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
-            {usageSourceOptions.map((option) => (
-              <option key={option || "all"} value={option}>
-                {option ? sourceLabels[option] || option : "全部来源"}
-              </option>
-            ))}
-          </select>
-          <select className={inputClass} value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>
-            {groupOptions.map((option) => (
-              <option key={option} value={option}>
-                {groupLabels[option] || option}
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center text-sm text-slate-500 xl:col-span-2">{loading ? "正在加载用量数据..." : "展示最新 50 条拆分和事件记录。"}</div>
+          <FormField label="时间范围">
+            <select className={controlClass} value={preset} onChange={(event) => setPreset(event.target.value as Preset)}>
+              {presetOptions.map((option) => (
+                <option key={option} value={option}>
+                  {presetLabels[option]}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="开始时间" hint={preset !== "custom" ? "选择自定义后可填写" : ""}>
+            <input className={controlClass} type="datetime-local" value={startAt} onChange={(event) => setStartAt(event.target.value)} disabled={preset !== "custom"} />
+          </FormField>
+          <FormField label="结束时间" hint={preset !== "custom" ? "选择自定义后可填写" : ""}>
+            <input className={controlClass} type="datetime-local" value={endAt} onChange={(event) => setEndAt(event.target.value)} disabled={preset !== "custom"} />
+          </FormField>
+          {isAdmin && (
+            <FormField label="用户">
+              <select className={controlClass} value={userId} onChange={(event) => setUserId(event.target.value)}>
+                <option value="">全部用户</option>
+                {userOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </FormField>
+          )}
+          <FormField label="Key">
+            <select className={controlClass} value={keyId} onChange={(event) => setKeyId(event.target.value)}>
+              <option value="">全部 Key</option>
+              {keyOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="供应商">
+            <select className={controlClass} value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+              <option value="">全部供应商</option>
+              {providerOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="模型">
+            <select className={controlClass} value={modelId} onChange={(event) => setModelId(event.target.value)}>
+              <option value="">全部模型</option>
+              {modelOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="请求状态">
+            <select className={controlClass} value={status} onChange={(event) => setStatus(event.target.value)}>
+              {statusOptions.map((option) => (
+                <option key={option || "all"} value={option}>
+                  {option ? statusLabels[option] || option : "全部状态"}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="用量来源">
+            <select className={controlClass} value={usageSource} onChange={(event) => setUsageSource(event.target.value)}>
+              {usageSourceOptions.map((option) => (
+                <option key={option || "all"} value={option}>
+                  {option ? sourceLabels[option] || option : "全部来源"}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="拆分维度">
+            <select className={controlClass} value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>
+              {groupOptions.map((option) => (
+                <option key={option} value={option}>
+                  {groupLabels[option] || option}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="说明">
+            <div className="flex h-10 items-center rounded-2xl bg-slate-50 px-3 text-sm text-slate-500">{loading ? "正在加载用量数据..." : "展示最新 50 条拆分和事件记录。"}</div>
+          </FormField>
         </div>
       </section>
 
@@ -333,6 +482,38 @@ function toRfc3339(value: string) {
 
 function validCustomRange(start: string, end: string) {
   return Boolean(start && end && new Date(start).getTime() < new Date(end).getTime());
+}
+
+function FormField({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="grid min-w-0 grid-rows-[18px_40px_18px] gap-1 text-sm">
+      <span className="truncate text-xs font-medium text-slate-600">{label}</span>
+      {children}
+      <span className="truncate text-xs text-slate-500">{hint || ""}</span>
+    </label>
+  );
+}
+
+function userLabel(user: User) {
+  return `${user.display_name || user.username} (${user.username})`;
+}
+
+function keyLabel(key: VirtualKey) {
+  return `${key.name} (${key.masked_key})`;
+}
+
+function providerLabel(provider: Provider) {
+  return `${provider.name} (${provider.provider_type})`;
+}
+
+function modelLabel(model: Model) {
+  return model.platform_name;
+}
+
+function breakdownOptions(rows: UsageBreakdown[]): FilterOption[] {
+  return rows
+    .filter((row) => row.group_id)
+    .map((row) => ({ value: row.group_id, label: row.group_name || row.group_id }));
 }
 
 function formatNumber(value: number | string | null | undefined) {
