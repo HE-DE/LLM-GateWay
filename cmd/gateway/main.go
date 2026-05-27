@@ -84,6 +84,14 @@ func run() error {
 	v1.Use(middleware.KeyAuth(queryWrapper, middleware.NewRedisKeyAuthCache(rdb)))
 	v1.GET("/models", gatewayHandler.ListModels)
 	v1.POST("/chat/completions", gatewayHandler.ChatCompletions)
+	v1.POST("/messages", gatewayHandler.AnthropicMessages)
+	v1.POST("/messages/count_tokens", gatewayHandler.AnthropicCountTokens)
+
+	anthropic := router.Group("/anthropic/v1")
+	anthropic.Use(middleware.RequestID())
+	anthropic.Use(middleware.KeyAuth(queryWrapper, middleware.NewRedisKeyAuthCache(rdb)))
+	anthropic.POST("/messages", gatewayHandler.AnthropicMessages)
+	anthropic.POST("/messages/count_tokens", gatewayHandler.AnthropicCountTokens)
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Gateway.Port),

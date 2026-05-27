@@ -92,6 +92,20 @@ func TestKeyAuthRejectsBadBearerFormat(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "invalid_api_key")
 }
 
+func TestKeyAuthAcceptsAnthropicAPIKeyHeader(t *testing.T) {
+	plaintext := "sk-anthropic"
+	store := activeKeyStore(t, plaintext)
+	router, _ := setupKeyAuthRouter(t, store)
+
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req.Header.Set("X-Api-Key", plaintext)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, 1, store.getKeyCalls)
+}
+
 func TestKeyAuthRejectsInactiveUser(t *testing.T) {
 	plaintext := "sk-inactive-user"
 	store := activeKeyStore(t, plaintext)

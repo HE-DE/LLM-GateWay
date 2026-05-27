@@ -75,7 +75,7 @@ type AuthContext struct {
 
 func KeyAuth(store KeyStore, cache KeyAuthCache) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		plaintext, ok := bearerToken(c.GetHeader("Authorization"))
+		plaintext, ok := requestToken(c)
 		if !ok {
 			AbortJSON(c, http.StatusUnauthorized, "invalid_api_key")
 			return
@@ -150,6 +150,13 @@ func bearerToken(header string) (string, bool) {
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(header, prefix))
 	return token, token != ""
+}
+
+func requestToken(c *gin.Context) (string, bool) {
+	if token := strings.TrimSpace(c.GetHeader("X-Api-Key")); token != "" {
+		return token, true
+	}
+	return bearerToken(c.GetHeader("Authorization"))
 }
 
 func decodeAuthContext(value string) (AuthContext, error) {

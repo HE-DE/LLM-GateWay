@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,6 +63,22 @@ type Handler struct {
 	deps Dependencies
 }
 
+type proxyMode string
+
+const (
+	proxyModeOpenAI    proxyMode = "openai"
+	proxyModeAnthropic proxyMode = "anthropic"
+)
+
+type proxyRequest struct {
+	Mode      proxyMode
+	StartedAt time.Time
+	AuthCtx   middleware.AuthContext
+	ChatReq   provider.ChatRequest
+	Resolved  middleware.ResolvedModel
+	Price     db.ModelPrice
+}
+
 func NewHandler(deps Dependencies) *Handler {
 	return &Handler{deps: deps}
 }
@@ -108,25 +125,110 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 	chatReq.Raw = raw
 	chatReq.RequestID = middleware.GetRequestID(c)
 
-	resolved, err := middleware.ResolveModel(c.Request.Context(), h.deps.Store, repo.ToPgUUID(authCtx.KeyID), raw)
-	if err != nil {
-		status, code := resolverHTTPError(err)
-		h.logRejected(c, authCtx, nil, status, code, "rejected")
-		middleware.AbortJSON(c, status, code)
+	resolved, price, ok := h.resolvePricedModel(c, authCtx, raw)
+	if !ok {
 		return
 	}
 	chatReq.Model = resolved.Model.UpstreamName
 
-	price, err := h.deps.Store.GetActiveModelPrice(c.Request.Context(), db.GetActiveModelPriceParams{
-		ModelID:       resolved.Model.ID,
-		EffectiveFrom: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	h.handleProxiedChat(c, proxyRequest{
+		Mode:      proxyModeOpenAI,
+		StartedAt: startedAt,
+		AuthCtx:   authCtx,
+		ChatReq:   chatReq,
+		Resolved:  resolved,
+		Price:     price,
 	})
-	if err != nil {
-		h.logRejected(c, authCtx, &resolved, http.StatusForbidden, "price_not_configured", "rejected")
-		middleware.AbortJSON(c, http.StatusForbidden, "price_not_configured")
+}
+
+func (h *Handler) AnthropicMessages(c *gin.Context) {
+	startedAt := time.Now()
+	authCtx, ok := middleware.GetAuthContext(c)
+	if !ok {
+		middleware.AbortJSON(c, http.StatusUnauthorized, "invalid_api_key")
 		return
 	}
-	inputEstimate := usageest.EstimateInputTokens(chatReq.Messages)
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		middleware.AbortJSON(c, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var chatReq provider.ChatRequest
+	if err := json.Unmarshal(raw, &chatReq); err != nil {
+		middleware.AbortJSON(c, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	chatReq.Raw = raw
+	chatReq.RequestID = middleware.GetRequestID(c)
+	chatReq.Headers = forwardedAnthropicHeaders(c.Request.Header)
+
+	resolved, price, ok := h.resolvePricedModel(c, authCtx, raw)
+	if !ok {
+		return
+	}
+	chatReq.Model = resolved.Model.UpstreamName
+	chatReq.Raw = replaceModel(raw, resolved.Model.UpstreamName)
+
+	h.handleProxiedChat(c, proxyRequest{
+		Mode:      proxyModeAnthropic,
+		StartedAt: startedAt,
+		AuthCtx:   authCtx,
+		ChatReq:   chatReq,
+		Resolved:  resolved,
+		Price:     price,
+	})
+}
+
+func (h *Handler) AnthropicCountTokens(c *gin.Context) {
+	authCtx, ok := middleware.GetAuthContext(c)
+	if !ok {
+		middleware.AbortJSON(c, http.StatusUnauthorized, "invalid_api_key")
+		return
+	}
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		middleware.AbortJSON(c, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var chatReq provider.ChatRequest
+	if err := json.Unmarshal(raw, &chatReq); err != nil {
+		middleware.AbortJSON(c, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	chatReq.Raw = raw
+	chatReq.RequestID = middleware.GetRequestID(c)
+	chatReq.Headers = forwardedAnthropicHeaders(c.Request.Header)
+
+	resolved, ok := h.resolveModel(c, authCtx, raw)
+	if !ok {
+		return
+	}
+	chatReq.Model = resolved.Model.UpstreamName
+	chatReq.Raw = replaceModel(raw, resolved.Model.UpstreamName)
+
+	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
+	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_secret_unavailable", "error")
+		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
+		return
+	}
+	resp, err := providerClient.AnthropicCountTokens(c.Request.Context(), chatReq)
+	if err != nil {
+		_ = h.deps.Breaker.RecordFailure(context.Background(), repo.ToUUID(resolved.Provider.ID), providerErrorCode(err))
+		middleware.AbortJSON(c, providerHTTPStatus(err), providerErrorCode(err))
+		return
+	}
+	_ = h.deps.Breaker.RecordSuccess(context.Background(), repo.ToUUID(resolved.Provider.ID))
+	c.Data(resp.StatusCode, "application/json", resp.Body)
+}
+
+func (h *Handler) handleProxiedChat(c *gin.Context, req proxyRequest) {
+	authCtx := req.AuthCtx
+	chatReq := req.ChatReq
+	resolved := req.Resolved
+	price := req.Price
+
+	inputEstimate := usageest.EstimateInputTokens(anthropicInputForEstimate(chatReq))
 	outputReserve := usageest.ReserveOutputTokens(chatReq.MaxTokens, int(authCtx.MaxOutputTokens), h.deps.DefaultMaxOutputTokens)
 	reserveTokens := int64(inputEstimate + outputReserve)
 	allowed, _, err := h.deps.RateLimiter.AllowRPM(c.Request.Context(), authCtx.KeyID.String(), authCtx.RPMLimit)
@@ -223,20 +325,20 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 	}
 
 	if chatReq.Stream {
-		h.handleStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
+		h.handleStream(c, req.Mode, chatReq, authCtx, resolved, price, req.StartedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
 		return
 	}
-	h.handleNonStream(c, chatReq, authCtx, resolved, price, startedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
+	h.handleNonStream(c, req.Mode, chatReq, authCtx, resolved, price, req.StartedAt, cancelReserve, &reserved, &tpmReserved, reserveTokens)
 }
 
-func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
+func (h *Handler) handleNonStream(c *gin.Context, mode proxyMode, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
 	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
 	if err != nil {
 		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_secret_unavailable", "error")
 		middleware.AbortJSON(c, http.StatusServiceUnavailable, "provider_secret_unavailable")
 		return
 	}
-	resp, err := providerClient.ChatCompletion(c.Request.Context(), req)
+	resp, err := h.callNonStreamProvider(c.Request.Context(), mode, providerClient, req)
 	if err != nil {
 		_ = h.deps.Breaker.RecordFailure(context.Background(), repo.ToUUID(resolved.Provider.ID), providerErrorCode(err))
 		_ = h.writeUsage(c.Request.Context(), req.RequestID, authCtx, resolved, price, provider.ChatUsage{}, startedAt, "error", providerErrorCode(err), false, false, false, nil)
@@ -249,10 +351,11 @@ func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, auth
 	estimated := false
 	if usage == nil {
 		estimated = true
+		input := usageest.EstimateInputTokens(anthropicInputForEstimate(req))
 		usage = &provider.ChatUsage{
-			PromptTokens:     usageest.EstimateInputTokens(req.Messages),
+			PromptTokens:     input,
 			CompletionTokens: 0,
-			TotalTokens:      usageest.EstimateInputTokens(req.Messages),
+			TotalTokens:      input,
 		}
 	}
 	if err := h.writeUsage(c.Request.Context(), req.RequestID, authCtx, resolved, price, *usage, startedAt, "success", "", false, false, estimated, nil); err != nil {
@@ -269,7 +372,7 @@ func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, auth
 	c.Data(resp.StatusCode, "application/json", resp.Body)
 }
 
-func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
+func (h *Handler) handleStream(c *gin.Context, mode proxyMode, req provider.ChatRequest, authCtx middleware.AuthContext, resolved middleware.ResolvedModel, price db.ModelPrice, startedAt time.Time, cancelReserve func(), reserved *bool, tpmReserved *bool, reservedTokens int64) {
 	providerClient, err := h.deps.ProviderFactory(resolved.Provider)
 	if err != nil {
 		h.logRejected(c, authCtx, &resolved, http.StatusServiceUnavailable, "provider_secret_unavailable", "error")
@@ -278,8 +381,10 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 	}
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	req.Raw = ensureStreamOptions(req.Raw)
-	events, errs := providerClient.ChatCompletionStream(ctx, req)
+	if mode == proxyModeOpenAI {
+		req.Raw = ensureStreamOptions(req.Raw)
+	}
+	events, errs := h.callStreamProvider(ctx, mode, providerClient, req)
 
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -291,7 +396,7 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 	status := "success"
 
 	for event := range events {
-		if event.Done {
+		if event.Done && mode == proxyModeOpenAI {
 			_, _ = writer.Write([]byte("data: [DONE]\n\n"))
 			if flusher != nil {
 				flusher.Flush()
@@ -306,9 +411,14 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 			text += event.TextDelta
 		}
 		if event.Usage != nil {
-			finalUsage = event.Usage
+			finalUsage = mergeStreamUsage(finalUsage, event.Usage)
 		}
 		if len(event.Data) > 0 {
+			if mode == proxyModeAnthropic && event.Event != "" {
+				_, _ = writer.Write([]byte("event: "))
+				_, _ = writer.Write([]byte(event.Event))
+				_, _ = writer.Write([]byte("\n"))
+			}
 			_, _ = writer.Write([]byte("data: "))
 			_, _ = writer.Write(event.Data)
 			_, _ = writer.Write([]byte("\n\n"))
@@ -329,7 +439,7 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 	if usage == nil {
 		estimated = true
 		output := usageest.EstimateOutputTokens(text)
-		input := usageest.EstimateInputTokens(req.Messages)
+		input := usageest.EstimateInputTokens(anthropicInputForEstimate(req))
 		usage = &provider.ChatUsage{
 			PromptTokens:     input,
 			CompletionTokens: output,
@@ -341,6 +451,49 @@ func (h *Handler) handleStream(c *gin.Context, req provider.ChatRequest, authCtx
 	*reserved = false
 	_ = h.deps.RateLimiter.AdjustTPM(context.Background(), authCtx.KeyID.String(), int64(usage.TotalTokens)-reservedTokens)
 	*tpmReserved = false
+}
+
+func (h *Handler) resolvePricedModel(c *gin.Context, authCtx middleware.AuthContext, raw []byte) (middleware.ResolvedModel, db.ModelPrice, bool) {
+	resolved, ok := h.resolveModel(c, authCtx, raw)
+	if !ok {
+		return middleware.ResolvedModel{}, db.ModelPrice{}, false
+	}
+
+	price, err := h.deps.Store.GetActiveModelPrice(c.Request.Context(), db.GetActiveModelPriceParams{
+		ModelID:       resolved.Model.ID,
+		EffectiveFrom: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	})
+	if err != nil {
+		h.logRejected(c, authCtx, &resolved, http.StatusForbidden, "price_not_configured", "rejected")
+		middleware.AbortJSON(c, http.StatusForbidden, "price_not_configured")
+		return middleware.ResolvedModel{}, db.ModelPrice{}, false
+	}
+	return resolved, price, true
+}
+
+func (h *Handler) resolveModel(c *gin.Context, authCtx middleware.AuthContext, raw []byte) (middleware.ResolvedModel, bool) {
+	resolved, err := middleware.ResolveModel(c.Request.Context(), h.deps.Store, repo.ToPgUUID(authCtx.KeyID), raw)
+	if err != nil {
+		status, code := resolverHTTPError(err)
+		h.logRejected(c, authCtx, nil, status, code, "rejected")
+		middleware.AbortJSON(c, status, code)
+		return middleware.ResolvedModel{}, false
+	}
+	return resolved, true
+}
+
+func (h *Handler) callNonStreamProvider(ctx context.Context, mode proxyMode, client ProviderClient, req provider.ChatRequest) (*provider.ChatResponse, error) {
+	if mode == proxyModeAnthropic {
+		return client.AnthropicMessages(ctx, req)
+	}
+	return client.ChatCompletion(ctx, req)
+}
+
+func (h *Handler) callStreamProvider(ctx context.Context, mode proxyMode, client ProviderClient, req provider.ChatRequest) (<-chan provider.StreamEvent, <-chan error) {
+	if mode == proxyModeAnthropic {
+		return client.AnthropicMessagesStream(ctx, req)
+	}
+	return client.ChatCompletionStream(ctx, req)
 }
 
 func (h *Handler) budgetPolicies(ctx context.Context, authCtx middleware.AuthContext, modelID pgtype.UUID, estimatedTokens int64, estimatedCostMicros int64) ([]budget.PolicyReservation, error) {
@@ -519,6 +672,72 @@ func ensureStreamOptions(raw []byte) []byte {
 		return raw
 	}
 	return out
+}
+
+func replaceModel(raw []byte, upstreamName string) []byte {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return raw
+	}
+	modelRaw, err := json.Marshal(upstreamName)
+	if err != nil {
+		return raw
+	}
+	body["model"] = modelRaw
+	out, err := json.Marshal(body)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func forwardedAnthropicHeaders(header http.Header) map[string]string {
+	out := make(map[string]string)
+	for _, name := range []string{"Anthropic-Version", "Anthropic-Beta"} {
+		if value := strings.TrimSpace(header.Get(name)); value != "" {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+func anthropicInputForEstimate(req provider.ChatRequest) []byte {
+	if len(req.System) == 0 {
+		return req.Messages
+	}
+	return append(append([]byte{}, req.System...), req.Messages...)
+}
+
+func mergeStreamUsage(current *provider.ChatUsage, next *provider.ChatUsage) *provider.ChatUsage {
+	if next == nil {
+		return current
+	}
+	if current == nil {
+		merged := *next
+		if merged.TotalTokens == 0 {
+			merged.TotalTokens = merged.PromptTokens + merged.CompletionTokens
+		}
+		return &merged
+	}
+	merged := *current
+	if next.PromptTokens > 0 {
+		merged.PromptTokens = next.PromptTokens
+	}
+	if next.CompletionTokens > 0 {
+		merged.CompletionTokens = next.CompletionTokens
+	}
+	if next.CacheHitInputTokens > 0 {
+		merged.CacheHitInputTokens = next.CacheHitInputTokens
+	}
+	if next.CacheMissInputTokens > 0 {
+		merged.CacheMissInputTokens = next.CacheMissInputTokens
+	}
+	if next.TotalTokens > 0 && next.PromptTokens == 0 && next.CompletionTokens == 0 {
+		merged.TotalTokens = next.TotalTokens
+	} else {
+		merged.TotalTokens = merged.PromptTokens + merged.CompletionTokens
+	}
+	return &merged
 }
 
 func numeric(value string) pgtype.Numeric {

@@ -7,13 +7,15 @@ import (
 )
 
 type ChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    json.RawMessage `json:"messages"`
-	Stream      bool            `json:"stream,omitempty"`
-	MaxTokens   *int            `json:"max_tokens,omitempty"`
-	Raw         json.RawMessage `json:"-"`
-	RequestID   string          `json:"-"`
-	UpstreamURL string          `json:"-"`
+	Model       string            `json:"model"`
+	Messages    json.RawMessage   `json:"messages"`
+	System      json.RawMessage   `json:"system,omitempty"`
+	Stream      bool              `json:"stream,omitempty"`
+	MaxTokens   *int              `json:"max_tokens,omitempty"`
+	Raw         json.RawMessage   `json:"-"`
+	RequestID   string            `json:"-"`
+	UpstreamURL string            `json:"-"`
+	Headers     map[string]string `json:"-"`
 }
 
 type ChatUsage struct {
@@ -31,6 +33,7 @@ type ChatResponse struct {
 }
 
 type StreamEvent struct {
+	Event     string
 	Data      []byte
 	Done      bool
 	Usage     *ChatUsage
@@ -63,4 +66,7 @@ func IsProviderError(err error) bool {
 type LLMProvider interface {
 	ChatCompletion(ctx context.Context, req ChatRequest) (*ChatResponse, error)
 	ChatCompletionStream(ctx context.Context, req ChatRequest) (<-chan StreamEvent, <-chan error)
+	AnthropicMessages(ctx context.Context, req ChatRequest) (*ChatResponse, error)
+	AnthropicMessagesStream(ctx context.Context, req ChatRequest) (<-chan StreamEvent, <-chan error)
+	AnthropicCountTokens(ctx context.Context, req ChatRequest) (*ChatResponse, error)
 }

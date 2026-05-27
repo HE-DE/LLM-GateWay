@@ -71,6 +71,69 @@ func TestStreamingSuccess(t *testing.T) {
 	assert.NotNil(t, usage.FirstTokenLatencyMs)
 }
 
+func TestAnthropicMessagesSuccessForClaudeCode(t *testing.T) {
+	router, ctx := setupGatewayRouter(t, testutil.DeepSeekScenarioAnthropicSuccess)
+
+	w := performGatewayAnthropicMessages(router, ctx.PlaintextKey, "req-anthropic", false)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "msg-mock")
+	assert.Equal(t, 1, ctx.Mock.Calls())
+	assert.Equal(t, "Bearer test-upstream-key", ctx.Mock.LastAuthorization())
+	assert.Equal(t, "test-upstream-key", ctx.Mock.LastAPIKey())
+	assert.Equal(t, "2023-06-01", ctx.Mock.LastAnthropicVersion())
+	assert.Equal(t, "prompt-caching-2024-07-31", ctx.Mock.LastAnthropicBeta())
+
+	usage := getUsageByRequestID(t, ctx, "req-anthropic")
+	assert.Equal(t, "success", usage.RequestStatus)
+	assert.EqualValues(t, 3, usage.InputTokens)
+	assert.EqualValues(t, 5, usage.OutputTokens)
+	assert.EqualValues(t, 8, usage.TotalTokens)
+
+	reservation, err := ctx.Repo.GetBudgetReservation(context.Background(), "req-anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "finalized", reservation.Status)
+}
+
+func TestAnthropicMessagesStreamingSuccess(t *testing.T) {
+	router, ctx := setupGatewayRouter(t, testutil.DeepSeekScenarioAnthropicStreaming)
+
+	w := performGatewayAnthropicMessages(router, ctx.PlaintextKey, "req-anthropic-stream", true)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Header().Get("Content-Type"), "text/event-stream")
+	assert.Contains(t, w.Body.String(), "event: content_block_delta")
+	assert.Contains(t, w.Body.String(), "event: message_stop")
+
+	usage := getUsageByRequestID(t, ctx, "req-anthropic-stream")
+	assert.Equal(t, "success", usage.RequestStatus)
+	assert.True(t, usage.IsStreaming)
+	assert.False(t, usage.IsEstimated)
+	assert.EqualValues(t, 8, usage.TotalTokens)
+}
+
+func TestAnthropicCountTokensForClaudeCode(t *testing.T) {
+	router, ctx := setupGatewayRouter(t, testutil.DeepSeekScenarioAnthropicCountTokens)
+
+	body := map[string]any{
+		"model":    "deepseek-chat",
+		"messages": []map[string]string{{"role": "user", "content": "hello"}},
+	}
+	data, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages/count_tokens", bytes.NewReader(data))
+	req.Header.Set("X-Api-Key", ctx.PlaintextKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Anthropic-Version", "2023-06-01")
+	req.Header.Set("X-Request-ID", "req-anthropic-count")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"input_tokens":42}`, w.Body.String())
+	assert.Equal(t, 1, ctx.Mock.Calls())
+	assert.Equal(t, "2023-06-01", ctx.Mock.LastAnthropicVersion())
+}
+
 func TestStreamingInterrupted(t *testing.T) {
 	router, ctx := setupGatewayRouter(t, testutil.DeepSeekScenarioStreamingInterrupted)
 	reqCtx, cancel := context.WithCancel(context.Background())
@@ -221,6 +284,11 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	v1 := router.Group("/v1")
 	v1.GET("/models", handler.ListModels)
 	v1.POST("/chat/completions", handler.ChatCompletions)
+	v1.POST("/messages", handler.AnthropicMessages)
+	v1.POST("/messages/count_tokens", handler.AnthropicCountTokens)
+	anthropic := router.Group("/anthropic/v1")
+	anthropic.POST("/messages", handler.AnthropicMessages)
+	anthropic.POST("/messages/count_tokens", handler.AnthropicCountTokens)
 
 	return router, gatewayTestContext{Repo: q, Pool: containers.Pool, Redis: containers.Redis, Mock: mock, PlaintextKey: plaintextKey}
 }
@@ -265,6 +333,25 @@ func performGatewayChat(router http.Handler, key, requestID string, stream bool,
 	if len(cancel) == 2 {
 		_ = cancel[0].(context.CancelFunc)
 	}
+	return w
+}
+
+func performGatewayAnthropicMessages(router http.Handler, key, requestID string, stream bool) *httptest.ResponseRecorder {
+	body := map[string]any{
+		"model":      "deepseek-chat",
+		"max_tokens": 128,
+		"messages":   []map[string]string{{"role": "user", "content": "hello"}},
+		"stream":     stream,
+	}
+	data, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", bytes.NewReader(data))
+	req.Header.Set("X-Api-Key", key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Anthropic-Version", "2023-06-01")
+	req.Header.Set("Anthropic-Beta", "prompt-caching-2024-07-31")
+	req.Header.Set("X-Request-ID", requestID)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
 	return w
 }
 
