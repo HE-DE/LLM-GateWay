@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/company/llm-gateway/internal/control/usagequery"
-	"github.com/company/llm-gateway/internal/db"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/company/llm-gateway/internal/control/usagequery"
+	"github.com/company/llm-gateway/internal/db"
 )
 
 type fakeStatsReader struct{}

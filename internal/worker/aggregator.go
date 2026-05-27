@@ -30,7 +30,7 @@ func (a *Aggregator) RunOnce(ctx context.Context, from time.Time, to time.Time) 
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	q := db.New(a.pool).WithTx(tx)
 	events, err := q.ListUnaggregatedUsageEvents(ctx, db.ListUnaggregatedUsageEventsParams{

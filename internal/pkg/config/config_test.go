@@ -27,12 +27,13 @@ func TestLoad_Overrides(t *testing.T) {
 	require.NoError(t, err)
 	defer os.Remove(tmp.Name())
 
-	tmp.WriteString(`gateway:
+	_, err = tmp.WriteString(`gateway:
   port: 9090
 database:
   host: db.example.com
 `)
-	tmp.Close()
+	require.NoError(t, err)
+	require.NoError(t, tmp.Close())
 
 	cfg, err := Load(tmp.Name())
 	require.NoError(t, err)

@@ -31,7 +31,7 @@ func TestAuthMiddleware_ValidToken(t *testing.T) {
 
 	assert.Equal(t, 200, w.Code)
 	var body map[string]string
-	json.Unmarshal(w.Body.Bytes(), &body)
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal(t, "testuser", body["user"])
 }
 

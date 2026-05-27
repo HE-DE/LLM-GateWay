@@ -7,12 +7,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/company/llm-gateway/internal/control/auth"
-	"github.com/company/llm-gateway/internal/control/usagequery"
-	"github.com/company/llm-gateway/internal/repo"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/company/llm-gateway/internal/control/auth"
+	"github.com/company/llm-gateway/internal/control/usagequery"
+	"github.com/company/llm-gateway/internal/repo"
 )
 
 type UsageHandler struct {

@@ -239,7 +239,7 @@ func (h *Handler) handleNonStream(c *gin.Context, req provider.ChatRequest, auth
 	resp, err := providerClient.ChatCompletion(c.Request.Context(), req)
 	if err != nil {
 		_ = h.deps.Breaker.RecordFailure(context.Background(), repo.ToUUID(resolved.Provider.ID), providerErrorCode(err))
-		h.writeUsage(c.Request.Context(), req.RequestID, authCtx, resolved, price, provider.ChatUsage{}, startedAt, "error", providerErrorCode(err), false, false, false, nil)
+		_ = h.writeUsage(c.Request.Context(), req.RequestID, authCtx, resolved, price, provider.ChatUsage{}, startedAt, "error", providerErrorCode(err), false, false, false, nil)
 		middleware.AbortJSON(c, providerHTTPStatus(err), providerErrorCode(err))
 		return
 	}

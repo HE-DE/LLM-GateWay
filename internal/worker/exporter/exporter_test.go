@@ -220,7 +220,7 @@ func TestExporterClaimsTaskWritesCSVAndCompletesTask(t *testing.T) {
 	require.NotNil(t, store.completed)
 	assert.Equal(t, int32(1), *store.completed.RecordCount)
 	require.NotNil(t, store.completed.FilePath)
-	assert.NotZero(t, store.heartbeats)
+	assert.NotZero(t, store.heartbeats.Load())
 
 	body, err := os.ReadFile(*store.completed.FilePath)
 	require.NoError(t, err)
@@ -345,7 +345,7 @@ func TestExporterStreamsRowsIncrementally(t *testing.T) {
 			{Date: time.Date(2026, 5, 21, 0, 0, 0, 0, time.UTC), UserID: uuid.New(), UserName: "bob", KeyID: uuid.New(), KeyName: "dev", KeyPrefix: "test-key-prefix-0002", Provider: "deepseek", Model: "deepseek-reasoner", Currency: "CNY"},
 		},
 		checkAfterFirstRow: func() {
-			assert.NotZero(t, store.heartbeats)
+			assert.NotZero(t, store.heartbeats.Load())
 		},
 	}
 	exp := New(store, query, Config{Directory: t.TempDir(), Now: fixedNow})
