@@ -53,6 +53,18 @@ func TestNonStreamingSuccess(t *testing.T) {
 	assert.EqualValues(t, 8, *reservation.ActualTokens)
 }
 
+func TestOpenAIChatForwardsUpstreamModelName(t *testing.T) {
+	router, ctx := setupGatewayRouterWithOptions(t, testutil.DeepSeekScenarioNonStreamingSuccess, gatewaySetupOptions{
+		PlatformName: "isolated-chat",
+		UpstreamName: "deepseek-chat",
+	})
+
+	w := performGatewayChatWithModel(router, ctx.PlaintextKey, "req-upstream-model", "isolated-chat", false, nil)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "deepseek-chat", ctx.Mock.LastModel())
+}
+
 func TestStreamingSuccess(t *testing.T) {
 	router, ctx := setupGatewayRouter(t, testutil.DeepSeekScenarioStreamingSuccess)
 
@@ -173,6 +185,8 @@ type gatewaySetupOptions struct {
 	ActionOnExceed   string
 	FailureThreshold int64
 	OpenDuration     time.Duration
+	PlatformName     string
+	UpstreamName     string
 }
 
 func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySetupOptions) (*gin.Engine, gatewayTestContext) {
@@ -217,8 +231,8 @@ func setupGatewayRouterWithOptions(t *testing.T, scenario string, opts gatewaySe
 	require.NoError(t, err)
 	model, err := q.CreateModel(context.Background(), db.CreateModelParams{
 		ProviderID:       providerRow.ID,
-		PlatformName:     "deepseek-chat",
-		UpstreamName:     "deepseek-chat",
+		PlatformName:     defaultString(opts.PlatformName, "deepseek-chat"),
+		UpstreamName:     defaultString(opts.UpstreamName, "deepseek-chat"),
 		IsEnabled:        true,
 		MaxContextTokens: 4096,
 		MaxOutputTokens:  128,
@@ -315,8 +329,12 @@ func mustEncryptProviderSecret(t *testing.T, codec *keycrypto.SecretCodec, plain
 }
 
 func performGatewayChat(router http.Handler, key, requestID string, stream bool, cancel ...any) *httptest.ResponseRecorder {
+	return performGatewayChatWithModel(router, key, requestID, "deepseek-chat", stream, cancel...)
+}
+
+func performGatewayChatWithModel(router http.Handler, key, requestID string, model string, stream bool, cancel ...any) *httptest.ResponseRecorder {
 	body := map[string]any{
-		"model":    "deepseek-chat",
+		"model":    model,
 		"messages": []map[string]string{{"role": "user", "content": "hello"}},
 		"stream":   stream,
 	}

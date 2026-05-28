@@ -377,7 +377,7 @@ export type UsageTrendPoint = {
 
 export type UsageTrend = {
   range: "24h" | "7d" | "month";
-  bucket: "hour" | "day";
+  bucket: "minute" | "hour" | "day";
   group_by: "model" | "user" | "key";
   start_at: string;
   end_at: string;

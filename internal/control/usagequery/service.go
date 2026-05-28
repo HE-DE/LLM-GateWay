@@ -383,7 +383,7 @@ func (s *Service) trendRange(rawRange string) (time.Time, time.Time, string, str
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	switch rawRange {
 	case "24h":
-		return now.Add(-24 * time.Hour), now, "hour", rawRange, nil
+		return now.Add(-24 * time.Hour), now, "minute", rawRange, nil
 	case "7d":
 		return today.AddDate(0, 0, -6), today.AddDate(0, 0, 1), "day", rawRange, nil
 	case "month":

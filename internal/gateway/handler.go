@@ -130,6 +130,7 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 		return
 	}
 	chatReq.Model = resolved.Model.UpstreamName
+	chatReq.Raw = replaceModel(raw, resolved.Model.UpstreamName)
 
 	h.handleProxiedChat(c, proxyRequest{
 		Mode:      proxyModeOpenAI,

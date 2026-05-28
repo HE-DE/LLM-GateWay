@@ -139,7 +139,7 @@ func TestPhase3UsageQueries(t *testing.T) {
 	var trendBody map[string]any
 	require.NoError(t, json.Unmarshal(trend.Body.Bytes(), &trendBody))
 	assert.Equal(t, "24h", trendBody["range"])
-	assert.Equal(t, "hour", trendBody["bucket"])
+	assert.Equal(t, "minute", trendBody["bucket"])
 	assert.Equal(t, "user", trendBody["group_by"])
 	points, ok := trendBody["points"].([]any)
 	require.True(t, ok)

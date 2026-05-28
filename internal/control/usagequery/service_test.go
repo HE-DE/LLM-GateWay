@@ -130,7 +130,7 @@ func TestEventsResponseExcludesPromptAndFullKey(t *testing.T) {
 	assert.NotContains(t, string(body), "sk-full")
 }
 
-func TestTrendUsesHourlyBucketForLast24Hours(t *testing.T) {
+func TestTrendUsesMinuteBucketForLast24Hours(t *testing.T) {
 	now := time.Date(2026, 5, 21, 15, 30, 0, 0, time.UTC)
 	q := &fakeUsageQueries{}
 	svc := New(q, func() time.Time { return now })
@@ -139,7 +139,7 @@ func TestTrendUsesHourlyBucketForLast24Hours(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, trend.Points, 1)
-	assert.Equal(t, "hour", q.trendParams.Bucket)
+	assert.Equal(t, "minute", q.trendParams.Bucket)
 	assert.Equal(t, "model", q.trendParams.GroupBy)
 	assert.Equal(t, now.Add(-24*time.Hour), q.trendParams.StartAt.Time)
 	assert.Equal(t, now, q.trendParams.EndAt.Time)

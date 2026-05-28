@@ -263,7 +263,7 @@ function TokenTrendChart({ trend, loading }: { trend: UsageTrend; loading: boole
     xAxis: {
       type: "category",
       boundaryGap: false,
-      data: chart.buckets.map((bucket) => formatBucket(bucket, trend.bucket)),
+      data: chart.buckets.map((bucket) => formatBucket(bucket, trend.bucket, trend.range)),
       axisLine: { lineStyle: { color: "#cbd5e1" } },
       axisTick: { show: false },
       axisLabel: { color: "#64748b" },
@@ -282,12 +282,12 @@ function TokenTrendChart({ trend, loading }: { trend: UsageTrend; loading: boole
       smooth: true,
       symbol: "circle",
       symbolSize: 6,
-      showSymbol: chart.buckets.length <= 24,
+      showSymbol: chart.buckets.length <= 60,
       lineStyle: { width: 3 },
       emphasis: { focus: "series" },
       data: chart.buckets.map((bucket) => group.points.get(bucket)?.total_tokens || 0),
     })),
-  }), [chart.buckets, groups, trend.bucket]);
+  }), [chart.buckets, groups, trend.bucket, trend.range]);
 
   useEffect(() => {
     if (!chartRef.current) {
@@ -395,12 +395,12 @@ function formatCompact(value: number) {
   return Math.round(value).toLocaleString();
 }
 
-function formatBucket(value: string, bucket: string) {
+function formatBucket(value: string, bucket: string, range?: string) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) {
     return value;
   }
-  if (bucket === "hour") {
+  if (range === "24h" || bucket === "minute" || bucket === "hour") {
     return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   }
   return date.toLocaleDateString(undefined, { month: "2-digit", day: "2-digit" });

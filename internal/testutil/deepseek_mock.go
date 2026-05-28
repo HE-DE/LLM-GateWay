@@ -1,6 +1,8 @@
 package testutil
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -32,6 +34,7 @@ type DeepSeekMock struct {
 	lastAPIKey    string
 	lastVersion   string
 	lastBeta      string
+	lastModel     string
 	expectedAuth  string
 	rejectBadAuth bool
 }
@@ -88,6 +91,12 @@ func (m *DeepSeekMock) LastAnthropicBeta() string {
 	return m.lastBeta
 }
 
+func (m *DeepSeekMock) LastModel() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lastModel
+}
+
 func (m *DeepSeekMock) ResetCalls() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -95,6 +104,7 @@ func (m *DeepSeekMock) ResetCalls() {
 }
 
 func (m *DeepSeekMock) handle(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
 	m.mu.Lock()
 	m.calls++
 	scenario := m.scenario
@@ -102,6 +112,7 @@ func (m *DeepSeekMock) handle(w http.ResponseWriter, r *http.Request) {
 	m.lastAPIKey = r.Header.Get("X-Api-Key")
 	m.lastVersion = r.Header.Get("Anthropic-Version")
 	m.lastBeta = r.Header.Get("Anthropic-Beta")
+	m.lastModel = requestModel(raw)
 	expectedAuth := m.expectedAuth
 	rejectBadAuth := m.rejectBadAuth
 	m.mu.Unlock()
@@ -189,4 +200,12 @@ func (m *DeepSeekMock) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unknown scenario", http.StatusInternalServerError)
 	}
+}
+
+func requestModel(raw []byte) string {
+	var payload struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	return payload.Model
 }

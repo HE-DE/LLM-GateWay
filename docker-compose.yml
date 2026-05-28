@@ -24,6 +24,19 @@ services:
       timeout: 5s
       retries: 5
 
+  mock-provider:
+    build: .
+    entrypoint: /usr/local/bin/mockprovider
+    ports:
+      - "10090:10090"
+    environment:
+      LLM_GATEWAY_MOCK_PROVIDER_PORT: "10090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:10090/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   migrate:
     build: .
     entrypoint: /usr/local/bin/migrate
